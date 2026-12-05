@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QQ音乐 · 设置</title>
+    <style>
+        /* 主题变量由宿主注入（lp:theme），每项都写兜底值：主题切换瞬间也不会失效。
+           分组样式对齐宿主 .settings-group：浅色=分隔线+双层阴影，深色=surface 底+shadow-card。
+           明暗由 JS 按 --color-fill 亮度打 data-theme。 */
+        :root {
+            --color-primary: #31c27c;
+            --color-fill: #f5f6f8;
+            --color-surface: #ffffff;
+            --color-divider: rgba(0, 0, 0, 0.08);
+            --color-text-primary: #1a1a1a;
+            --color-text-secondary: #666666;
+            --color-text-tertiary: #999999;
+            --color-danger: #d33a3a;
+            /* QQ 音乐品牌绿：识别用色，不随主题变 */
+            --qq-green: #31c27c;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        /* 高度交给文档流：内容多了让 body 自己滚，别在 flex 容器里裁掉 */
+        html, body { min-height: 100%; }
+
+        body {
+            margin: 0;
+            padding: 10px 10px 0;
+            display: flex;
+            flex-direction: column;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
+                "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif;
+            font-size: 13px;
+            line-height: 1.5;
+            color: var(--color-text-primary);
+            background: var(--color-surface);
+            overflow-y: auto;
+        }
+
+        /*
+         * 滚动条：用 ::-webkit-scrollbar 自定义（细滑块、无两端箭头）。
+         * ⚠️ 别改用标准属性 scrollbar-width/scrollbar-color —— 它们一旦生效，
+         * Chromium 就忽略 ::-webkit-scrollbar*，而标准渲染会画上下箭头按钮。
+         * 另外 scrollbar-color 是「继承属性」，写在 body/html 上会让所有子元素
+         * 都切到标准渲染（踩过：加在 body 上导致 ::-webkit-scrollbar-button 完全失效）。
+         */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb {
+            border-radius: 4px;
+            background: var(--color-divider);
+        }
+        ::-webkit-scrollbar-thumb:hover { background: var(--color-text-tertiary); }
+        ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+        ::-webkit-scrollbar-corner { background: transparent; }
+        html[data-theme="dark"] body { background: var(--color-fill); }
+
+        main { flex: 1; width: 100%; padding-bottom: 16px; }
+        .hidden { display: none !important; }
+
+        /* ---- 分组卡 ---- */
+        .group {
+            margin-bottom: 22px;
+            border: 1px solid transparent;
+            border-radius: 14px;
+            background: transparent;
+            overflow: hidden;
+        }
+        html[data-theme="dark"] .group {
+            background: var(--color-surface);
+            box-shadow: var(--shadow-card, 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.14));
+        }
+        html[data-theme="light"] .group,
+        html:not([data-theme]) .group {
+            border-color: var(--color-divider);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
+        }
+        main > .group:last-child { margin-bottom: 0; }
+
+        .group-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--color-divider);
+        }
+        .group-title { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
+
+        /* ---- 账号卡：四态互斥 ---- */
+        .account {
+            display: flex;
+            align-items: flex-start;
+            gap: 14px;
+            height: 76px;
+            padding: 0 20px;
+            transition: height 180ms ease-out;
+        }
+        .account[data-state="qr"] { height: 196px; }
+
+        .acc-slot {
+            display: none;
+            align-items: center;
+            gap: 14px;
+            width: 100%;
+            height: 76px;
+            min-width: 0;
+        }
+        .account[data-state="qr"] .slot-qr { height: 196px; }
+        .account[data-state="loading"] .slot-loading,
+        .account[data-state="guest"] .slot-guest,
+        .account[data-state="qr"] .slot-qr,
+        .account[data-state="user"] .slot-user { display: flex; }
+
+        .avatar {
+            width: 44px;
+            height: 44px;
+            flex-shrink: 0;
+            border-radius: 50%;
+            object-fit: cover;
+        }
+        .avatar--brand { display: block; border-radius: 50%; overflow: hidden; }
+        .avatar--empty {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--color-divider);
+            color: var(--color-text-tertiary);
+            font-size: 12px;
+        }
+
+        .grow { flex: 1; min-width: 0; }
+        .title { font-size: 13.5px; font-weight: 500; }
+        .sub { color: var(--color-text-tertiary); font-size: 11.5px; line-height: 1.5; }
+
+        .name-row { display: flex; align-items: center; gap: 6px; }
+        .name-row > span:first-child {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .badge {
+            flex-shrink: 0;
+            padding: 1px 6px;
+            border-radius: 4px;
+            background: var(--qq-green);
+            color: #fff;
+            font-size: 10px;
+            line-height: 15px;
+        }
+
+        /* ---- 按钮 ---- */
+        /* 图标 + 文字按钮 */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            padding: 7px 14px;
+            border: 1px solid var(--color-divider);
+            border-radius: 8px;
+            background: transparent;
+            color: var(--color-text-primary);
+            font-family: inherit;
+            font-size: 12.5px;
+            cursor: pointer;
+            transition: background 120ms ease-out, border-color 120ms ease-out;
+        }
+        .btn:hover { background: var(--color-divider); }
+        .btn--brand {
+            border-color: transparent;
+            background: var(--qq-green);
+            color: #fff;
+            font-weight: 500;
+        }
+        .btn--brand:hover { background: #2bb071; }
+        /* 图标块级 + 不设 margin：由 flex 的 align-items 负责垂直居中 */
+        .btn-icon { display: block; width: 18px; height: 18px; flex-shrink: 0; }
+
+        /* 图标雪碧图：同一套图形给头像与按钮复用，避免重复堆 path */
+        .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+        .about-link {
+            color: var(--qq-green);
+            text-decoration: none;
+            border-bottom: 1px solid transparent;
+        }
+        .about-link:hover { border-bottom-color: currentColor; }
+        .btn--sm { padding: 5px 10px; font-size: 12px; }
+        .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+        .link {
+            flex-shrink: 0;
+            padding: 4px 2px;
+            border: none;
+            background: none;
+            color: var(--color-text-tertiary);
+            font-family: inherit;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .link:hover { color: var(--color-text-primary); }
+
+        /* ---- 扫码区 ---- */
+        .qr-wrap {
+            position: relative;
+            width: 152px;
+            height: 152px;
+            flex-shrink: 0;
+            border-radius: 10px;
+            background: #fff;
+            border: 1px solid var(--color-divider);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .qr { width: 136px; height: 136px; display: block; }
+        .qr-mask {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: none;
+            background: rgba(255, 255, 255, 0.92);
+            color: var(--color-text-primary);
+            font-family: inherit;
+            font-size: 12.5px;
+            cursor: pointer;
+        }
+        .qr-text { display: flex; flex-direction: column; gap: 4px; }
+        .qr-hint { color: var(--qq-green); font-size: 12px; margin-top: 2px; }
+
+        /* ---- 歌单 ---- */
+        /* 两个列表都限高内滚：否则 100 首会把底部操作条推到很远 */
+        #plList { max-height: 280px; overflow-y: auto; }
+        #plTracks { max-height: 320px; overflow-y: auto; }
+        /* 槽位常驻：滚动条出现/消失时内容不左右跳 */
+        #plList,
+        #plTracks { scrollbar-gutter: stable; }
+
+        .pl-row { display: flex; align-items: center; gap: 12px; }
+        .pl-cover {
+            width: 40px;
+            height: 40px;
+            flex-shrink: 0;
+            border-radius: 8px;
+            object-fit: cover;
+            background: var(--color-divider);
+        }
+        .pl-cover--empty { display: block; }
+        .pl-row .item-hint { display: block; }
+        .pl-row .btn { margin-left: auto; }
+
+        .detail-head { gap: 10px; }
+        .detail-head .link { margin-right: 2px; }
+        /* 标题占满中间，跟下面的曲目行左对齐（不然三栏 space-between 会把它推到正中） */
+        .detail-head .item-label { flex: 1; }
+
+        .track {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            padding: 9px 20px;
+            border: none;
+            border-top: 1px solid var(--color-divider);
+            background: transparent;
+            color: inherit;
+            font-family: inherit;
+            font-size: 12.5px;
+            text-align: left;
+            cursor: pointer;
+        }
+        .track:hover { background: var(--color-divider); }
+        .track-name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .track-sub {
+            flex-shrink: 0;
+            max-width: 40%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: var(--color-text-tertiary);
+            font-size: 11.5px;
+        }
+        .track-cover {
+            width: 32px;
+            height: 32px;
+            flex-shrink: 0;
+            border-radius: 4px;
+            object-fit: cover;
+            background: var(--color-divider);
+        }
+        .track .check { width: 16px; height: 16px; border-radius: 4px; }
+        .track .check::after { left: 4px; top: 1px; width: 4px; height: 8px; }
+        .track[aria-checked="true"] .check { border-color: var(--qq-green); background: var(--qq-green); }
+        .track[aria-checked="true"] .check::after { transform: rotate(45deg) scale(1); }
+
+        .import-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 20px;
+            border-top: 1px solid var(--color-divider);
+        }
+        .import-actions .item-hint { flex: 1; }
+        .select {
+            max-width: 45%;
+            padding: 5px 8px;
+            border: 1px solid var(--color-divider);
+            border-radius: 8px;
+            background: var(--color-surface);
+            color: var(--color-text-primary);
+            font-family: inherit;
+            font-size: 12px;
+        }
+        .import-progress-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            /* 定高 + 文本预留宽度：进度条先出现、文字后到时不会跳动 */
+            height: 52px;
+            padding: 0 20px;
+        }
+        /* 文字槽位固定，进度条宽度就稳定了 */
+        .import-progress-row .item-hint {
+            flex: 0 0 176px;
+            text-align: right;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .bar {
+            flex: 1 1 auto;
+            min-width: 60px;
+            height: 4px;
+            border-radius: 2px;
+            background: var(--color-divider);
+            overflow: hidden;
+        }
+        .bar > i { display: block; width: 0; height: 100%; background: var(--qq-green); transition: width 120ms linear; }
+
+        /* ---- 行项 ---- */
+        .item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            width: 100%;
+            padding: 15px 20px;
+            border: none;
+            border-top: 1px solid var(--color-divider);
+            background: transparent;
+            color: inherit;
+            font-family: inherit;
+            font-size: 13px;
+            text-align: left;
+            cursor: pointer;
+        }
+        .group-header + .item, .item:first-child { border-top: none; }
+        .item:hover { background: var(--color-divider); }
+        .item--static { cursor: default; }
+        .item--static:hover { background: transparent; }
+        .item-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .item-name { font-size: 13px; }
+        .item-hint { color: var(--color-text-tertiary); font-size: 11.5px; }
+
+        /* 布尔偏好用 checkbox：和宿主设置页其它开关一致 */
+        .check {
+            position: relative;
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+            border: 1.5px solid var(--color-divider);
+            border-radius: 5px;
+            background: transparent;
+            transition: background 120ms ease-out, border-color 120ms ease-out;
+        }
+        .check::after {
+            content: "";
+            position: absolute;
+            left: 5px;
+            top: 1.5px;
+            width: 4px;
+            height: 9px;
+            border: solid #fff;
+            border-width: 0 2px 2px 0;
+            transform: rotate(45deg) scale(0);
+            transition: transform 120ms ease-out;
+        }
+        .item[aria-checked="true"] .check {
+            border-color: var(--qq-green);
+            background: var(--qq-green);
+        }
+        .item[aria-checked="true"] .check::after { transform: rotate(45deg) scale(1); }
+
+        .error {
+            margin: -6px 0 14px;
+            padding: 0 4px;
+            color: var(--color-danger);
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <svg class="svg-sprite" aria-hidden="true" focusable="false">
+        <defs>
+            <linearGradient id="qqm-grad" gradientTransform="rotate(-90 1397 232)" gradientUnits="userSpaceOnUse" x1="1310" x2="1780" y1="-1077" y2="-1077">
+                <stop offset="0" stop-color="#fbbe0a" />
+                <stop offset="1" stop-color="#feda24" />
+            </linearGradient>
+            <symbol id="i-qqmusic" viewBox="-147 -173.3 470 492.3">
+                <circle cx="88" cy="84" fill="url(#qqm-grad)" r="235" />
+                <path
+                    d="M123.8 104c-5.9-8.3-11.5-16.1-17.1-23.8C85.2 50.4 63.6 20.6 42-9.1 28.3-28 14.7-46.9.8-65.6-3.4-71.2-3.9-77.1-2-83.5c3.9-13.3 13.2-22.5 24.2-30.1 20.1-13.9 42.8-21 66.6-25.2 20.7-3.6 41.2-8 59.3-19.4 4.9-3.1 9-7.3 13.5-11 1.2-1 2.3-2.1 4.6-4.1 1.5 7.3 3 13.4 4 19.5 3 18 1.9 35.5-6.2 52.1-11 22.4-29 36.4-52.6 43.6C97-53.5 82.1-52.4 67-52.5c-1.1 0-2.2.3-4.1.5 3.7 6.5 7 12.6 10.6 18.5 14.5 23.7 29 47.4 43.4 71.2l47.4 78.6c4.1 6.8 8.4 13.6 12.4 20.5 9.3 16 16.1 32.7 14.8 51.9-1.3 18.8-8.1 35.2-19.8 49.6-19.1 23.5-43.9 37.1-73.5 42.4-27.9 4.9-54.5 1.8-79.2-12.3-27.8-15.8-45.6-44.5-41.4-78.7 2.7-22.5 13.9-41.1 30.4-56.4 17.6-16.2 38.5-26.1 61.8-30.6 17.2-3.4 34.4-3.2 51.4 1.4.5.1 1.1-.1 2.6-.1z"
+                    fill="#0daf52"
+                />
+            </symbol>
+            <symbol id="i-qq" viewBox="164.3 112 694.5 806.7">
+                <path
+                    d="m824.8 613.2c-16-51.4-34.4-94.6-62.7-165.3 4.4-185.7-72.8-335.9-250.6-335.9-179.8 0-255.3 153.2-250.5 335.9-28.4 70.8-46.7 113.7-62.7 165.3-34 109.5-23 154.8-14.6 155.8 18 2.2 70.1-82.4 70.1-82.4 0 49 25.2 112.9 79.8 159-26.4 8.1-85.7 29.9-71.6 53.8 11.4 19.3 196.2 12.3 249.5 6.3 53.3 6 238.1 13 249.5-6.3 14.1-23.8-45.3-45.7-71.6-53.8 54.6-46.2 79.8-110.1 79.8-159 0 0 52.1 84.6 70.1 82.4 8.5-1.1 19.5-46.4-14.5-155.8z"
+                    fill="#1296db"
+                />
+            </symbol>
+            <symbol id="i-wechat" viewBox="0 0 64 64">
+                <rect height="64" rx="11.2" ry="11.2" width="64" fill="#00d332" />
+                <path fill="#fff" d="M24.9,11.29c-10.21,0-18.49,6.9-18.49,15.41A14.53,14.53,0,0,0,13,38.49l-.67,4.88a.4.4,0,0,0,.56.42l5.88-2.55a14.46,14.46,0,0,0,6.91.86,12.14,12.14,0,0,1-.54-3.51c0-7.88,7.64-14.29,17-14.29.34,0,.68,0,1,0C41.81,17,34.15,11.29,24.9,11.29Zm-6.57,13a2.4,2.4,0,1,1,2.4-2.4A2.4,2.4,0,0,1,18.33,24.28Zm12.63,0a2.4,2.4,0,1,1,2.4-2.4A2.41,2.41,0,0,1,31,24.28Z" />
+                <path fill="#fff" d="M57.59,38.59c0-7-6.91-12.69-15.43-12.69S26.73,31.58,26.73,38.59s6.91,12.69,15.43,12.69a18.34,18.34,0,0,0,5.56-.87l4.09,2.25a.4.4,0,0,0,.59-.39L52,48.35A11.94,11.94,0,0,0,57.59,38.59ZM37,36.08a1.8,1.8,0,1,1,1.8-1.8A1.8,1.8,0,0,1,37,36.08Zm10.41,0a1.8,1.8,0,1,1,1.8-1.8A1.8,1.8,0,0,1,47.44,36.08Z" />
+            </symbol>
+        </defs>
+    </svg>
+
+    <main>
+        <!-- 账号卡：loading / guest / qr / user 四态 -->
+        <section class="group account" id="account" data-state="loading">
+            <div class="acc-slot slot-loading">
+                <span class="sub">正在读取登录状态…</span>
+            </div>
+
+            <div class="acc-slot slot-guest">
+                <svg class="avatar avatar--brand" aria-hidden="true">
+                    <use href="#i-qqmusic" />
+                </svg>
+                <div class="grow">
+                    <p class="title">登录 QQ 音乐</p>
+                    <p class="sub">解锁高品质音源、我的歌单</p>
+                </div>
+                <button id="loginQqBtn" class="btn" type="button">
+                    <svg class="btn-icon" aria-hidden="true"><use href="#i-qq" /></svg>
+                    <span>手机QQ扫码</span>
+                </button>
+                <button id="loginWxBtn" class="btn" type="button">
+                    <svg class="btn-icon" aria-hidden="true"><use href="#i-wechat" /></svg>
+                    <span>微信扫码</span>
+                </button>
+            </div>
+
+            <div class="acc-slot slot-qr">
+                <div class="qr-wrap">
+                    <img id="qrImg" class="qr" alt="登录二维码">
+                    <button id="qrRefresh" class="qr-mask hidden" type="button">已过期 · 点击刷新</button>
+                </div>
+                <div class="grow qr-text">
+                    <p class="title" id="qrTitle">打开手机 QQ 扫一扫</p>
+                    <p class="sub" id="qrSub">扫码后在手机上确认登录</p>
+                    <p class="qr-hint" id="qrHint">等待扫码…</p>
+                </div>
+                <button id="cancelBtn" class="link" type="button">取消</button>
+            </div>
+
+            <div class="acc-slot slot-user">
+                <div id="avatarFallback" class="avatar avatar--empty">Q</div>
+                <img id="avatar" class="avatar hidden" alt="">
+                <div class="grow">
+                    <div class="name-row">
+                        <span id="nickname"></span>
+                        <span id="vipBadge" class="badge hidden"></span>
+                    </div>
+                    <p id="uid" class="sub"></p>
+                </div>
+                <button id="logoutBtn" class="btn" type="button">退出登录</button>
+            </div>
+        </section>
+
+        <p id="error" class="error hidden"></p>
+
+        <section class="group" id="plGroup">
+            <header class="group-header">
+                <h2 class="group-title">我的歌单</h2>
+                <button class="btn btn--sm" id="plRefresh" type="button">刷新</button>
+            </header>
+
+            <div class="item item--static" id="plGuest">
+                <span class="item-label">
+                    <span class="item-name">登录后可导入我的歌单</span>
+                    <span class="item-hint">登录后选歌单，整单或挑歌导入到本程序</span>
+                </span>
+                <span class="item-hint" id="plGuestHint"></span>
+            </div>
+
+            <div id="plList" class="hidden"></div>
+
+            <div id="plDetail" class="hidden">
+                <div class="item item--static detail-head">
+                    <button class="link" id="plBack" type="button">‹ 返回</button>
+                    <span class="item-label">
+                        <span class="item-name" id="plTitle"></span>
+                        <span class="item-hint" id="plMeta"></span>
+                    </span>
+                    <button class="btn btn--sm" id="plSelectAll" type="button">全选</button>
+                </div>
+                <div id="plTracks"></div>
+                <div class="import-actions">
+                    <span class="item-hint" id="plSummary">未选择歌曲</span>
+                    <select id="plTarget" class="select"></select>
+                    <button class="btn btn--brand btn--sm" id="plImport" type="button" disabled>导入</button>
+                </div>
+            </div>
+
+            <div id="plProgress" class="hidden">
+                <div class="import-progress-row">
+                    <div class="bar"><i id="plBar"></i></div>
+                    <span class="item-hint" id="plProgressText"></span>
+                    <button class="btn btn--sm" id="plCancel" type="button">取消</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="group">
+            <header class="group-header">
+                <h2 class="group-title">播放</h2>
+            </header>
+            <button class="item" id="allowTrialItem" data-setting="allowTrial" aria-checked="true" type="button">
+                <span class="item-label">
+                    <span class="item-name">允许播放试听片段</span>
+                    <span class="item-hint">未登录或会员歌曲无权限时给 30 秒片段；关闭则直接报错，由宿主处理</span>
+                </span>
+                <span class="check"></span>
+            </button>
+        </section>
+
+        <section class="group">
+            <header class="group-header">
+                <h2 class="group-title">关于</h2>
+            </header>
+            <div class="item item--static">
+                <span class="item-label">
+                    <span class="item-name">QQ音乐插件 v__PLUGIN_VERSION__</span>
+                    <span class="item-hint">
+                        数据来源
+                        <a class="about-link" data-url="https://github.com/Cosmosuperbaka/qqmusic-api-enhanced" href="https://github.com/Cosmosuperbaka/qqmusic-api-enhanced">qqmusic-api-enhanced</a>
+                        ·
+                        <a class="about-link" data-url="https://github.com/L-1124/QQMusicApi" href="https://github.com/L-1124/QQMusicApi">QQMusicApi</a>
+                        ，非官方接口，可能随服务端调整失效
+                    </span>
+                </span>
+            </div>
+        </section>
+    </main>
+
+    <script src="lp-view.js"></script>
+    <script src="settings-app.js"></script>
+</body>
+</html>

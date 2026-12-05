@@ -1,0 +1,19 @@
+{
+  "id": "qq-music",
+  "name": "QQ音乐",
+  "label": "QQ",
+  "version": "0.1.0",
+  "description": "QQ 音乐音源（本地 TS 备份迁移）：搜索 / 热搜 / 搜索建议 / 取链 / 歌词；登录与视图待宿主 iframe 桥",
+  "author": "jzhcl",
+  "main": "./dist/index.mjs",
+  "activationEvents": ["onStartup"],
+  "contributions": {
+    "commands": [
+      { "command": "search", "title": "搜索歌曲" },
+      { "command": "searchSuggest", "title": "搜索建议" },
+      { "command": "hotSearch", "title": "热搜榜" },
+      { "command": "getSongLink", "title": "获取播放链接" },
+      { "command": "getSongLyric", "title": "获取歌词" }
+    ]
+  }
+}

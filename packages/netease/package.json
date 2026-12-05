@@ -1,0 +1,10 @@
+{
+  "name": "@leafy-plugin/netease-cloud-music",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "leafy 网易云音乐音源插件",
+  "dependencies": {
+    "@neteasecloudmusicapienhanced/api": "4.41.1"
+  }
+}

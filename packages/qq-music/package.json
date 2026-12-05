@@ -1,0 +1,21 @@
+{
+  "name": "@leafy-plugin/qq-music",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "leafy QQ 音乐音源插件（TS 源码，构建产物 dist/index.mjs）",
+  "scripts": {
+    "build": "node build.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node dev/run.ts",
+    "contract": "node dev/contract.ts"
+  },
+  "dependencies": {
+    "axios": "1.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

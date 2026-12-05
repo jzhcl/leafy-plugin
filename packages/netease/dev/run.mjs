@@ -1,0 +1,20 @@
+import { twoStage } from './harness.mjs'
+import * as search from './test-search.mjs'
+import * as searchSuggest from './test-searchSuggest.mjs'
+import * as hotSearch from './test-hotSearch.mjs'
+import * as getSongLink from './test-getSongLink.mjs'
+import * as getSongLyric from './test-getSongLyric.mjs'
+
+const suites = [search, searchSuggest, hotSearch, getSongLink, getSongLyric]
+const count = { PASS: 0, FAIL: 0, SKIP: 0 }
+
+for (const suite of suites) {
+    const { name, results } = await twoStage(suite.name, suite.run)
+    for (const r of results) {
+        count[r.status] += 1
+        console.log(`[${r.status}] ${name}/${r.label} ${r.detail}`)
+    }
+}
+
+console.log(`SUMMARY PASS=${count.PASS} FAIL=${count.FAIL} SKIP=${count.SKIP}`)
+process.exit(count.FAIL > 0 ? 1 : 0)
