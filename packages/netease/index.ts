@@ -11,6 +11,7 @@
  */
 import { bootstrap, call, type NcmResponse } from './ncm.ts'
 import { QUALITY_TO_LEVEL, mergeDetail, toSong, toLyric } from './mapper.ts'
+import { matchLyricLine, shouldComplete } from './lyricHint.ts'
 
 const ok = (res: NcmResponse | undefined): boolean =>
     res?.status === 200 && res?.body?.code === 200
@@ -68,6 +69,37 @@ async function fetchDetails(ids: string[]): Promise<Map<string, any>> {
     return out
 }
 
+/** 歌词补全的并发上限：只在服务端摘要被裁时触发，通常只有个位数 */
+const LYRIC_CONCURRENCY = 4
+
+/**
+ * 补全歌词命中片段。
+ *
+ * 服务端在「错字」查询时会把没匹配的前缀裁掉（`你有一朵花的名字` → 只剩 `花的名字`），
+ * 这时拉整首歌词、按 LCS 重新对齐，才能像源站客户端那样把整句显示出来。
+ * 只在 `shouldComplete` 判定被裁时才请求，正常查询零额外开销。
+ *
+ * 单首失败就保留服务端原摘要 —— 补全只是锦上添花，不能让整页搜索失败。
+ */
+async function fillLyricHints(keyword: string, songs: leafy.Plugin.Song[]): Promise<void> {
+    const targets = songs.filter((s) => shouldComplete(keyword, s.lyricSnippet))
+    for (let i = 0; i < targets.length; i += LYRIC_CONCURRENCY) {
+        await Promise.all(
+            targets.slice(i, i + LYRIC_CONCURRENCY).map(async (song) => {
+                try {
+                    const res = await call('lyric', { id: song.pluginSongId })
+                    const text = ok(res) ? res.body?.lrc?.lyric : undefined
+                    if (typeof text !== 'string' || !text) return
+                    const line = matchLyricLine(keyword, text)
+                    if (line) song.lyricSnippet = [line]
+                } catch {
+                    // 保留原摘要
+                }
+            }),
+        )
+    }
+}
+
 /** 宿主加载入口：setup 只调一次，5 个命令按清单声明注册。 */
 export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
     await bootstrap(ctx)
@@ -85,6 +117,7 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
 
         const details = await fetchDetails(rawSongs.map((s) => String(s.id ?? '')).filter(Boolean))
         const songs = rawSongs.map((s) => toSong(mergeDetail(s, details.get(String(s.id ?? '')))))
+        await fillLyricHints(String(keyword).trim(), songs)
 
         return {
             items: songs,
