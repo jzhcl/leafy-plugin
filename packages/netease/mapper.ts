@@ -15,6 +15,11 @@ interface RawSong extends RawMetaFields {
     dt?: number
     artists?: RawMetaFields['ar']
     al?: { id?: number | string; name?: string; tns?: string[] | null; picUrl?: string } | null
+    /**
+     * 按歌词搜命中时返回 2~3 行摘要，带 `<b>` 高亮；普通关键词为 null。
+     * 只在搜索期有效，宿主不落库。
+     */
+    lyrics?: string[] | null
 }
 
 interface RawAlbum {
@@ -42,6 +47,10 @@ export function toSong(raw: RawSong = {}): leafy.Plugin.Song {
         duration: Math.round(Number(raw.dt ?? 0) / 1000),
         ...(album.picUrl ? { pic: album.picUrl } : {}),
         meta: parsed.meta,
+        // 歌词命中片段原样返回（含 <b>），由渲染层切段上屏；宿主在入库时剔除
+        ...(Array.isArray(raw.lyrics) && raw.lyrics.length
+            ? { lyricSnippet: raw.lyrics.map((s) => String(s)) }
+            : {}),
         // pluginId 由宿主按来源回填，插件不写
     }
 }

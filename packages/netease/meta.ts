@@ -44,6 +44,8 @@ export interface RawMetaFields {
     cd?: string
     no?: number
     fee?: number
+    /** 1=原唱 2=翻唱 0=未标注（Live 版常见）。只用 1 落 `originalArtist`，其余省略 */
+    originCoverType?: number
     l?: RawBr | null
     m?: RawBr | null
     h?: RawBr | null
@@ -452,6 +454,8 @@ export function parseSongMeta(raw: RawMetaFields = {}): ParsedMeta {
     if (qualityInfo.length) meta.qualityInfo = qualityInfo
 
     if (isPaidOnly(raw.fee)) meta.access = { paidOnly: true }
+    // 只在明确为原唱时写 true；翻唱(2)、未标注(0) 一律省略 —— 省略 ≠ 翻唱，只是没证据
+    if (Number(raw.originCoverType) === 1) meta.originalArtist = true
 
     return {
         name: title || String(raw.name ?? ''),

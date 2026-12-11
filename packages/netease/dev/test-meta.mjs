@@ -6,6 +6,7 @@
  * 混在一起会让「没网」看起来像「规则错」。
  */
 import { parseSongMeta } from '../meta.ts'
+import { toSong } from '../mapper.ts'
 
 let pass = 0
 let fail = 0
@@ -250,6 +251,34 @@ const truthy = (label, cond, detail = '') => {
 
 truthy('explicit 永不产生（网易云无此字段）', parseSongMeta({ name: 'x', fee: 1 }).meta.explicit === undefined)
 truthy('永不产生 version=original', parseSongMeta({ name: 'x' }).meta.version === undefined)
+
+// ==================== 原唱 / 歌词片段 ====================
+
+{
+    // 1=原唱 2=翻唱 0=未标注（Live 版常见）
+    eq('originCoverType=1 → 原唱', parseSongMeta({ name: 'x', originCoverType: 1 }).meta.originalArtist, true)
+    eq('originCoverType=2 → 不写（翻唱不是 false）', parseSongMeta({ name: 'x', originCoverType: 2 }).meta.originalArtist, undefined)
+    eq('originCoverType=0 → 不写（未标注）', parseSongMeta({ name: 'x', originCoverType: 0 }).meta.originalArtist, undefined)
+    eq('缺 originCoverType → 不写', parseSongMeta({ name: 'x' }).meta.originalArtist, undefined)
+}
+
+{
+    const withLyric = toSong({
+        id: 3349951057,
+        name: '卓玛',
+        dt: 297917,
+        ar: [{ id: 6092, name: '亚东' }],
+        lyrics: ['<b>你有一个花的名字</b>', '美丽姑娘卓玛拉'],
+        originCoverType: 1,
+    })
+    eq('toSong 原样带出歌词片段（含 <b>）', withLyric.lyricSnippet, ['<b>你有一个花的名字</b>', '美丽姑娘卓玛拉'])
+    eq('toSong 同时映射原唱', withLyric.meta?.originalArtist, true)
+    // pluginSongId 是宿主取链接/歌词的唯一入口，不能落到 id 上
+    eq('toSong 主键落 pluginSongId', withLyric.pluginSongId, '3349951057')
+
+    const plain = toSong({ id: 1, name: 'x', dt: 1000, ar: [{ id: 1, name: 'y' }], lyrics: null })
+    eq('普通搜索（lyrics=null）不写该字段', plain.lyricSnippet, undefined)
+}
 
 console.log(`SUMMARY PASS=${pass} FAIL=${fail}`)
 process.exit(fail > 0 ? 1 : 0)

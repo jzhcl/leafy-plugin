@@ -167,6 +167,11 @@ declare namespace leafy {
         intro?: string
         /** 脏标；省略 ≠ clean，clean 版是另一条曲目 */
         explicit?: boolean
+        /**
+         * 是否「原唱」版本。只在明确为原唱时写 true；
+         * 翻唱 / 未标注一律省略 —— 省略 ≠ 翻唱，只是没证据。
+         */
+        originalArtist?: boolean
         /** 插件私有数据，键必须是自己的 pluginId */
         plugin?: { [pluginId: string]: Record<string, unknown> }
     }
@@ -191,6 +196,11 @@ declare namespace leafy {
             pic?: string
             /** 缺省时宿主按 `{}` 落库 */
             meta?: SongMeta
+            /**
+             * 歌词命中片段（仅搜索期，宿主不落库）。可含 `<b>` 高亮标记，
+             * 原样返回，由渲染层切成安全片段；插件不要自己剥标签。
+             */
+            lyricSnippet?: string[]
             /** 插件可自带拼音；缺省或空串时宿主用 pinyin-pro 生成 */
             namePinyin?: string
             albumPinyin?: string
