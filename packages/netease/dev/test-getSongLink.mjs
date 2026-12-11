@@ -15,9 +15,9 @@ export async function run(cookie) {
     assert(Array.isArray(res.body.data), 'data 不是数组')
     const direct = res.body.data?.[0]?.url ?? null
 
-    // 命令层必须与「直接调接口」同进退 —— 只断言「类型是 string 或 null」测不出
-    // 「参数名画错导致恒返回 null」这类静默失败（曾经原样发生过）。
-    // ⚠️ 不能比字符串相等：链接里有 CDN 节点（m702/m802…）与时效 token，两次调用必然不同。
+    // 命令层必须与「直接调接口」同进退：只断言「类型是 string 或 null」
+    // 测不出参数名取错导致恒返回 null 这类静默失败。
+    // 但不能比字符串相等：链接里有 CDN 节点（m702/m802…）与时效 token，两次调用必然不同。
     const actual = await commands.get('getSongLink')({ pluginSongId: SONG_ID, quality: 'Standard' })
     assert(
         (actual === null) === (direct === null),

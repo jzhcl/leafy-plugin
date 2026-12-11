@@ -1,13 +1,12 @@
 /**
  * 插件侧类型声明 —— 仅签名与约束，不写实现。
  *
- * **权威源是宿主的 `plugin-host/types/index.d.ts` 与 `src/shared/types/db/song.d.ts`**，
- * 这里复刻一份是为了插件独立开发（不依赖宿主源码路径）。宿主契约变更时必须同步本文，
- * 否则类型提示会指向过时形状 —— 旧版本还停留在「album 是对象、singer 是数组、
- * 插件自算 supportQualities」，与实际契约完全相反。
+ * **权威源是宿主的 `plugin-host/types/index.d.ts` 与 `src/shared/types/db/song.d.ts`**。
+ * 这里复刻一份，是为了插件能脱离宿主源码路径独立开发；因此宿主契约变更时必须同步本文，
+ * 否则类型提示指向的形状会与真实契约不一致。
  *
  * 注意：本文件**不参与运行**。插件 `.ts` 由 Node 原生剥类型执行，没有 typecheck 步骤，
- * 所以契约是否真的对齐，只能靠 `dev/contract.mjs` 那种拿宿主真实 payload 的断言来兜。
+ * 所以契约是否真的对齐，只能靠 `dev/contract.mjs` 这种拿宿主真实 payload 的断言来兜。
  */
 
 // ==================== 宿主注入的 ctx / sdk ====================

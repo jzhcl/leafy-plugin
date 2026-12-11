@@ -4,10 +4,9 @@
  * 契约：导出 setup(ctx)，在 setup 里用 ctx.registerCommand 注册命令；
  * 宿主按 plugin.json 的 contributions 声明取用。命令 handler 收一个 args 对象。
  *
- * ⚠️ 入参形状（宿主真实调用，别按插件自己的假设写）：
- *   宿主传 `{ pluginId, pluginSongId, meta, quality }` —— 插件侧主键在**顶层 `pluginSongId`**，
- *   不在 `meta` 里（`meta` 是 `SongMeta`，没有 id 字段）。早期版本误读 `meta.id`，
- *   导致取链接 / 取歌词恒返回空，且契约探针因为自己也传 `meta.id` 而全绿。
+ * 命令入参形状由宿主决定：`{ pluginId, pluginSongId, meta, quality }`。
+ * 插件侧主键在**顶层 `pluginSongId`**，`meta` 里没有它（`meta` 是 `SongMeta`）。
+ * 写插件时按这个形状取值，不要假定主键在 `meta` 里。
  */
 import { bootstrap, call, type NcmResponse } from './ncm.ts'
 import { QUALITY_TO_LEVEL, mergeDetail, toSong, toLyric } from './mapper.ts'

@@ -6,7 +6,7 @@ export async function run(cookie) {
     const commands = await load(cookie)
     const res = await commands.get('search')({ keyword: '海阔天空', page: 1, pageSize: 3 })
 
-    // 字段名是 `items`（与宿主响应对齐）；`songs` 是旧名，已废弃
+    // 响应字段名是 `items`（与宿主响应对齐）
     assert(Array.isArray(res.items) && res.items.length > 0, 'items 为空')
     assert(Number.isFinite(res.total) && res.total > 0, 'total 无效')
     assert(typeof res.isEnd === 'boolean', 'isEnd 缺失')

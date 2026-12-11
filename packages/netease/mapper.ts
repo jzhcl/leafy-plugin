@@ -30,8 +30,8 @@ interface RawAlbum {
 /**
  * 原始歌曲 → `leafy.Plugin.Song`。
  *
- * 关键点（都踩过）：
- *  - 网易云的 songId 落 `pluginSongId`，**不是 `id`** —— 库内 `id` 由宿主生成；
+ * 字段归属（宿主按这些约定取用，改之前先看 `lp.d.ts`）：
+ *  - 源站 songId 落 `pluginSongId`；库内 `id` 由宿主生成，插件不写；
  *  - `singer` 是纯字符串（`&` 连接），完整歌手列表在 `meta.singers`；
  *  - 宿主只从 `meta.qualityInfo` 派生音质标签，插件不自算 `supportQualities`。
  */
