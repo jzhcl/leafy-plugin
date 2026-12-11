@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "leafy 网易云音乐音源插件",
+  "main": "./index.ts",
   "dependencies": {
     "@neteasecloudmusicapienhanced/api": "4.41.1"
   }

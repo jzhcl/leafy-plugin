@@ -6,21 +6,32 @@ import { dirname, join } from 'node:path'
 const PKG = '@neteasecloudmusicapienhanced/api'
 const require = createRequire(import.meta.url)
 
-let pkgRoot = ''
-let requestFn = null
-let storage = null
-let booted = false
-const modules = new Map()
+/** 第三方包是纯 JS，没有可用类型声明；只在这一层收敛成宽松形状 */
+type AnyModule = Record<string, any>
+/** 命令模块导出的是一个可调用函数（args, request）=> response */
+type CommandFn = (args: Record<string, unknown>, request: AnyModule | null) => Promise<NcmResponse>
 
-const pkgFile = (...parts) => join(pkgRoot, ...parts)
-const tmpFile = (name) => join(tmpdir(), name)
+let pkgRoot = ''
+let requestFn: AnyModule | null = null
+let storage: PluginStorage | null = null
+let booted = false
+const modules = new Map<string, CommandFn>()
+
+const pkgFile = (...parts: string[]) => join(pkgRoot, ...parts)
+const tmpFile = (name: string) => join(tmpdir(), name)
+
+/** 第三方包返回的响应：只声明用到的两层 */
+export interface NcmResponse {
+    status?: number
+    body?: any
+}
 
 /**
  * 轻量 bootstrap：替代 app.js 的 generateConfig()，不加载 main.js / server.js、不起端口。
  * 缺了 anonymous_token 会让 util/request.js 顶层 readFileSync 直接失败；
  * 缺了 xeapi_public_key 会让 song_url_v1 等 xeapi 接口报 "xeapi public key is missing"。
  */
-export async function bootstrap(ctx) {
+export async function bootstrap(ctx: { sdk?: { storage?: PluginStorage } }): Promise<void> {
     if (booted) return
     pkgRoot = dirname(require.resolve(PKG))
     storage = ctx?.sdk?.storage ?? null
@@ -30,9 +41,10 @@ export async function bootstrap(ctx) {
     }
 
     if (!existsSync(tmpFile('xeapi_public_key'))) {
-        global.deviceId ??= require(pkgFile('util', 'index.js')).generateDeviceId()
+        const g = globalThis as { deviceId?: string }
+        g.deviceId ??= require(pkgFile('util', 'index.js')).generateDeviceId()
         const { getXeapiPublicKey } = require(pkgFile('util', 'xeapiKey.js'))
-        const key = await getXeapiPublicKey({}, global.deviceId)
+        const key = await getXeapiPublicKey({}, g.deviceId)
         writeFileSync(tmpFile('xeapi_public_key'), JSON.stringify(key), 'utf8')
     }
 
@@ -41,14 +53,17 @@ export async function bootstrap(ctx) {
 }
 
 /** 命令首次调用时才加载对应 module/<name>.js 并缓存，注入 request 与登录态 cookie。 */
-export async function call(moduleName, query = {}) {
+export async function call(
+    moduleName: string,
+    query: Record<string, unknown> = {},
+): Promise<NcmResponse> {
     if (!booted) throw new Error('ncm: 未调用 bootstrap()')
-    let fn = modules.get(moduleName)
+    let fn: CommandFn | undefined = modules.get(moduleName)
     if (!fn) {
-        fn = require(pkgFile('module', `${moduleName}.js`))
+        fn = require(pkgFile('module', `${moduleName}.js`)) as CommandFn
         modules.set(moduleName, fn)
     }
-    const cookie = storage ? await storage.get('cookie') : undefined
+    const cookie = storage ? (await storage.get('cookie')) as string | undefined : undefined
     const args = cookie ? { ...query, cookie } : query
     return fn(args, requestFn)
 }

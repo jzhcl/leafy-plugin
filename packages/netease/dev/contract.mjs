@@ -43,10 +43,16 @@ const actual = [...instance.commands.keys()].sort()
 check('注册 5 命令', JSON.stringify(actual) === JSON.stringify(expected), actual.join(','))
 
 const search = await instance.invoke('search', { keyword: '海阔天空', page: 1, pageSize: 2 })
-check('invoke(search)', search.songs?.length > 0 && search.songs[0].duration > 0,
-    `songs=${search.songs?.length} duration=${search.songs?.[0]?.duration}`)
-check('Song 不带 pluginId', search.songs?.[0]?.pluginId === undefined,
-    `pluginId=${search.songs?.[0]?.pluginId}`)
+check('invoke(search)', search.items?.length > 0 && search.items[0].duration > 0,
+    `items=${search.items?.length} duration=${search.items?.[0]?.duration}`)
+check('Song 不带 pluginId', search.items?.[0]?.pluginId === undefined,
+    `pluginId=${search.items?.[0]?.pluginId}`)
+check('Song 带 pluginSongId', typeof search.items?.[0]?.pluginSongId === 'string' && search.items[0].pluginSongId.length > 0,
+    `pluginSongId=${search.items?.[0]?.pluginSongId}`)
+check('Song.singer 是字符串', typeof search.items?.[0]?.singer === 'string',
+    `type=${typeof search.items?.[0]?.singer}`)
+check('Song.meta.qualityInfo 非空', Array.isArray(search.items?.[0]?.meta?.qualityInfo) && search.items[0].meta.qualityInfo.length > 0,
+    `qualityInfo=${search.items?.[0]?.meta?.qualityInfo?.length}`)
 
 const suggest = await instance.invoke('searchSuggest', { keyword: '海阔' })
 check('invoke(searchSuggest)', Array.isArray(suggest.items), `items=${suggest.items?.length}`)
@@ -54,11 +60,13 @@ check('invoke(searchSuggest)', Array.isArray(suggest.items), `items=${suggest.it
 const hot = await instance.invoke('hotSearch', {})
 check('invoke(hotSearch)', Array.isArray(hot.items) && hot.items.length > 0, `items=${hot.items?.length}`)
 
-const lyric = await instance.invoke('getSongLyric', { meta: { id: '167882' } })
+// ⚠️ 入参按**宿主的真实 payload** 构造：主键在顶层 `pluginSongId`。
+// 早先这里传 `{ meta: { id } }`（插件自己的旧假设），结果探针全绿、真实播放链路全断。
+const lyric = await instance.invoke('getSongLyric', { pluginSongId: '167882', meta: {} })
 check('invoke(getSongLyric)', typeof lyric.lyric === 'string' && lyric.lyric.includes('[00:'),
     `lyric=${lyric.lyric?.length}`)
 
-const link = await instance.invoke('getSongLink', { meta: { id: '167882' }, quality: 'Standard' })
+const link = await instance.invoke('getSongLink', { pluginSongId: '167882', meta: {}, quality: 'Standard' })
 check('invoke(getSongLink)', link === null || typeof link === 'string', `url=${link ? '有' : 'null'}`)
 
 await instance.dispose()

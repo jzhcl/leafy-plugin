@@ -1,4 +1,4 @@
-import { setup } from '../index.mjs'
+import { setup } from '../index.ts'
 
 const noopLogger = {
     info() {}, warn() {}, error() {}, debug() {},

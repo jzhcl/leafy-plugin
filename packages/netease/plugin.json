@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "基于 @neteasecloudmusicapienhanced/api 的网易云音源插件",
   "author": "leafy",
-  "main": "./index.mjs",
+  "main": "./index.ts",
   "activationEvents": ["onStartup"],
   "contributions": {
     "commands": [
