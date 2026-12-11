@@ -80,17 +80,17 @@ const LYRIC_CONCURRENCY = 4
  *
  * 单首失败就保留服务端原摘要 —— 补全只是锦上添花，不能让整页搜索失败。
  */
-async function fillLyricHints(keyword: string, songs: leafy.Plugin.Song[]): Promise<void> {
-    const targets = songs.filter((s) => shouldComplete(keyword, s.lyricSnippet))
+async function fillLyricHints(keyword: string, items: leafy.Plugin.SearchItem[]): Promise<void> {
+    const targets = items.filter((s) => shouldComplete(keyword, s.lyricSnippet))
     for (let i = 0; i < targets.length; i += LYRIC_CONCURRENCY) {
         await Promise.all(
-            targets.slice(i, i + LYRIC_CONCURRENCY).map(async (song) => {
+            targets.slice(i, i + LYRIC_CONCURRENCY).map(async (item) => {
                 try {
-                    const res = await call('lyric', { id: song.pluginSongId })
+                    const res = await call('lyric', { id: item.pluginSongId })
                     const text = ok(res) ? res.body?.lrc?.lyric : undefined
                     if (typeof text !== 'string' || !text) return
                     const line = matchLyricLine(keyword, text)
-                    if (line) song.lyricSnippet = [line]
+                    if (line) item.lyricSnippet = [line]
                 } catch {
                     // 保留原摘要
                 }
@@ -115,13 +115,21 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
         const rawSongs: any[] = result.songs ?? []
 
         const details = await fetchDetails(rawSongs.map((s) => String(s.id ?? '')).filter(Boolean))
-        const songs = rawSongs.map((s) => toSong(mergeDetail(s, details.get(String(s.id ?? '')))))
-        await fillLyricHints(String(keyword).trim(), songs)
+        // 歌曲本身（`Song`）与搜索补充信息分开构造：`lyricSnippet` 只挂在搜索项上，
+        // 不进 `Song` —— 后者是「添加这首歌」的必要数据，会被宿主落库。
+        const items: leafy.Plugin.SearchItem[] = rawSongs.map((raw) => {
+            const song = toSong(mergeDetail(raw, details.get(String(raw.id ?? ''))))
+            const lyrics = raw.lyrics
+            return Array.isArray(lyrics) && lyrics.length
+                ? { ...song, lyricSnippet: lyrics.map((s) => String(s)) }
+                : song
+        })
+        await fillLyricHints(String(keyword).trim(), items)
 
         return {
-            items: songs,
-            total: Number(result.songCount ?? songs.length),
-            isEnd: songs.length < size,
+            items,
+            total: Number(result.songCount ?? items.length),
+            isEnd: items.length < size,
         }
     })
 

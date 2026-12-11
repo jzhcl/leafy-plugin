@@ -308,13 +308,12 @@ truthy('永不产生 version=original', parseSongMeta({ name: 'x' }).meta.versio
         lyrics: ['<b>你有一个花的名字</b>', '美丽姑娘卓玛拉'],
         originCoverType: 1,
     })
-    eq('toSong 原样带出歌词片段（含 <b>）', withLyric.lyricSnippet, ['<b>你有一个花的名字</b>', '美丽姑娘卓玛拉'])
+    // `Song` 描述「添加这首歌」的必要数据，不带搜索期信息；
+    // 歌词片段由 search 层挂到 `SearchItem` 上
+    eq('toSong 不产生 lyricSnippet', withLyric.lyricSnippet, undefined)
     eq('toSong 同时映射原唱', withLyric.meta?.originalArtist, true)
     // pluginSongId 是宿主取链接/歌词的唯一入口，不能落到 id 上
     eq('toSong 主键落 pluginSongId', withLyric.pluginSongId, '3349951057')
-
-    const plain = toSong({ id: 1, name: 'x', dt: 1000, ar: [{ id: 1, name: 'y' }], lyrics: null })
-    eq('普通搜索（lyrics=null）不写该字段', plain.lyricSnippet, undefined)
 }
 
 console.log(`SUMMARY PASS=${pass} FAIL=${fail}`)
