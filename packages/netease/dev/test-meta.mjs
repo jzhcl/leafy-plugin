@@ -132,20 +132,29 @@ const truthy = (label, cond, detail = '') => {
 
 {
     const p = parseSongMeta({ name: '无羁（《陈情令》主题曲)' })
-    eq('作品：全角括号 + 书名号', p.meta.works, [{ title: '陈情令', kind: 'other', usage: 'theme' }])
+    eq('作品：全角括号 + 书名号', p.meta.works, [
+        { title: '陈情令', kind: 'other', usage: 'theme', sourceText: '《陈情令》主题曲' },
+    ])
     eq('作品解析成功 → 不写 subtitle', p.meta.subtitle, undefined)
 }
 
 {
     const p = parseSongMeta({ name: '孤勇者', alia: ['动画剧集《英雄联盟：双城之战》中文主题曲'] })
     eq('alia 作品：类型词在书名号前', p.meta.works, [
-        { title: '英雄联盟：双城之战', kind: 'anime', usage: 'theme' },
+        {
+            title: '英雄联盟：双城之战',
+            kind: 'anime',
+            usage: 'theme',
+            sourceText: '动画剧集《英雄联盟：双城之战》中文主题曲',
+        },
     ])
 }
 
 {
     const p = parseSongMeta({ name: '慌啥子嘛 (赵本山DJ阿卓版/网剧《走马上任》推广曲)' })
-    eq('同段既有作品又有版本：作品', p.meta.works, [{ title: '走马上任', kind: 'web', usage: 'promo' }])
+    eq('同段既有作品又有版本：作品', p.meta.works, [
+        { title: '走马上任', kind: 'web', usage: 'promo', sourceText: '网剧《走马上任》推广曲' },
+    ])
     eq('同段既有作品又有版本：版本不丢', p.meta.version, { kind: 'dj', label: '赵本山DJ阿卓版' })
 }
 
@@ -153,6 +162,34 @@ const truthy = (label, cond, detail = '') => {
     const p = parseSongMeta({ name: '如愿', alia: ['电影《我和我的父辈》主题推广曲'] })
     eq('「主题推广曲」归 theme（theme 优先于 promo）', p.meta.works?.[0]?.usage, 'theme')
     eq('电影 → movie', p.meta.works?.[0]?.kind, 'movie')
+}
+
+// ==================== 作品标注要保住源站原文 ====================
+// 结构化字段（kind/usage）归不了类的细节，只有原文能留住，UI 显示用的也是原文
+
+{
+    const p = parseSongMeta({ name: '最熟悉的陌生人', alia: ['中视剧场《红颜花》主题曲'] })
+    eq('「中视剧场」不在类型词表 → kind=other', p.meta.works?.[0]?.kind, 'other')
+    eq('但原文完整保留', p.meta.works?.[0]?.sourceText, '中视剧场《红颜花》主题曲')
+}
+
+{
+    const p = parseSongMeta({ name: '我不难过', alia: ['电视剧《起飞》原生歌曲'] })
+    eq('「原生歌曲」不在用途词表 → usage=other', p.meta.works?.[0]?.usage, 'other')
+    eq('原文完整保留（否则 UI 只剩《起飞》）', p.meta.works?.[0]?.sourceText, '电视剧《起飞》原生歌曲')
+}
+
+{
+    const p = parseSongMeta({ name: 'x', alia: ['TV动画《Angel Beats!》片头曲'] })
+    eq('TV动画 → anime', p.meta.works?.[0]?.kind, 'anime')
+    eq('片头曲 → opening', p.meta.works?.[0]?.usage, 'opening')
+    eq('原文保留「TV动画」前缀', p.meta.works?.[0]?.sourceText, 'TV动画《Angel Beats!》片头曲')
+}
+
+{
+    // 歌名括号里的作品标注同样要留原文（此时原文就是剥掉外层括号后的整段）
+    const p = parseSongMeta({ name: '无羁（《陈情令》主题曲)' })
+    eq('name 括号里的作品也带原文', p.meta.works?.[0]?.sourceText, '《陈情令》主题曲')
 }
 
 // ==================== alia 分类 ====================

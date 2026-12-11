@@ -95,6 +95,12 @@ interface WorkRef {
     title: string
     kind: WorkKind
     usage: WorkUsage
+    /**
+     * 源站原文（`中视剧场《红颜花》主题曲`）。
+     * 优先于用 `kind`/`usage` 重建的文案：原文能保住「中视剧场」「TV动画」「原生歌曲」
+     * 这些归不了类的细节，重建会丢。
+     */
+    sourceText?: string
 }
 
 /** 歌手引用 */

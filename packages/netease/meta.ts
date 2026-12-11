@@ -146,13 +146,31 @@ const USAGE_RULES: [RegExp, WorkUsage][] = [
 
 function parseWorks(text: string): WorkRef[] {
     const out: WorkRef[] = []
-    for (const m of text.matchAll(workRe())) {
+    const matches = [...text.matchAll(workRe())]
+    /**
+     * 只有一条作品、且这一条没被 `/` 切成多段语义时，**整条原文就是最忠实的描述**。
+     *
+     * 用整条而不是正则片段：`中视剧场《红颜花》主题曲` 里的「中视剧场」不在类型词表内，
+     * 匹配片段会从「《」开始，前缀就丢了；而 UI 要显示的就是源站原文。
+     *
+     * 反例：`赵本山DJ阿卓版/网剧《走马上任》推广曲` 同时含版本，整条拿来当作品原文
+     * 会把版本词也塞进第三行 —— 所以含 `/` 时退回匹配片段。
+     */
+    const soleSource = matches.length === 1 && !text.includes('/') ? text.trim().replace(/\s+/g, ' ') : undefined
+
+    for (const m of matches) {
         const [, typeWord = '', title = '', suffix = ''] = m
         const cleanTitle = title.trim()
         if (!cleanTitle) continue
         const kind = KIND_RULES.find(([re]) => re.test(typeWord))?.[1] ?? 'other'
         const usage = USAGE_RULES.find(([re]) => re.test(suffix))?.[1] ?? 'other'
-        out.push({ title: cleanTitle, kind, usage })
+        const sourceText = soleSource ?? (m[0].trim().replace(/\s+/g, ' ') || undefined)
+        out.push({
+            title: cleanTitle,
+            kind,
+            usage,
+            ...(sourceText ? { sourceText } : {}),
+        })
     }
     return out
 }
