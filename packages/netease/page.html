@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网易云音乐 · 账号与歌单</title>
+<!-- 宿主通信 SDK（随插件目录安装）；主题变量由宿主注入到 :root -->
+<script src="./sdk.js"></script>
+<style>
+/* 颜色全部走宿主注入的 --color-*；fallback 仅供宿主未注入时保底。
+   主题切换时宿主重新注入变量，页面无需自带亮暗两套色板。 */
+:root {
+    --page: var(--color-page, #ffffff);
+    --fill: var(--color-fill, #f2f3f5);
+    --surface: var(--color-surface, #ffffff);
+    --text: var(--color-text-primary, #1f2329);
+    --text-2: var(--color-text-secondary, #646a73);
+    --text-3: var(--color-text-tertiary, #8f959e);
+    --border: var(--color-border-weak, rgba(0,0,0,.08));
+    --divider: var(--color-divider, rgba(0,0,0,.08));
+    --hover: var(--color-hover-weak, rgba(0,0,0,.04));
+    --primary: var(--color-primary, #2ebe6b);
+    --on-brand: var(--color-on-brand, #ffffff);
+    --danger: var(--color-danger, #e24b4a);
+    --success: var(--color-success, #16a34a);
+    --tint: var(--color-tint-08, rgba(46,190,107,.08));
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+    display: flex; flex-direction: column;
+    background: var(--fill); color: var(--text);
+    font: 13px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+}
+button, select { font: inherit; color: var(--text); }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; background: var(--page);
+    border-bottom: 1px solid var(--divider); flex: none;
+}
+h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.badge { font-size: 11px; color: var(--text-3); }
+.badge.on { color: var(--primary); }
+
+main { flex: 1; overflow-y: auto; padding: 16px 20px; }
+.card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 14px;
+}
+.card h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 12px; }
+.grow { flex: 1; min-width: 0; }
+.muted { color: var(--text-2); }
+.dim { color: var(--text-3); font-size: 12px; }
+.btn {
+    padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface); font-size: 12px; transition: background .15s;
+}
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn.primary { background: var(--primary); color: var(--on-brand); border-color: transparent; }
+.btn.primary:hover:not(:disabled) { filter: brightness(.95); }
+.btn.danger { color: var(--danger); }
+.avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--fill); }
+.vip { color: var(--primary); font-size: 11px; margin-left: 6px; }
+
+.qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0; }
+.qr-wrap img { width: 176px; height: 176px; border-radius: 8px; background: #fff; }
+.phase { padding: 4px 10px; border-radius: 12px; background: var(--tint); color: var(--primary); font-size: 12px; }
+
+.playlist-list { display: grid; gap: 8px; }
+.playlist {
+    display: flex; align-items: center; gap: 10px; padding: 8px;
+    border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
+    transition: background .15s;
+}
+.playlist:hover { background: var(--hover); }
+.playlist img { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--fill); }
+.playlist .name { font-weight: 500; }
+.playlist .count { font-size: 12px; color: var(--text-3); }
+
+.track-list { max-height: 320px; overflow-y: auto; margin: 10px 0; }
+.track { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--divider); }
+.track:last-child { border-bottom: none; }
+.track input { accent-color: var(--primary); }
+.track .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track .a { color: var(--text-2); font-size: 12px; }
+
+.progress-bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; margin: 8px 0; }
+.progress-bar > i { display: block; height: 100%; background: var(--primary); transition: width .2s; }
+.status-line { font-size: 12px; color: var(--text-2); }
+select {
+    padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface); font-size: 12px;
+}
+.error { color: var(--danger); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+    <h1>网易云音乐</h1>
+    <span id="badge" class="badge">未登录</span>
+</header>
+
+<main>
+    <section class="card">
+        <h2>账号</h2>
+        <div id="acct-guest">
+            <p class="muted">登录后可以导入你的歌单与「我喜欢的音乐」。</p>
+            <div class="row" style="margin-top:12px">
+                <button id="btn-login" class="btn primary">扫码登录</button>
+            </div>
+        </div>
+        <div id="acct-qr" hidden>
+            <div class="qr-wrap">
+                <img id="qr-img" alt="登录二维码">
+                <span id="qr-phase" class="phase">等待扫码</span>
+                <button id="btn-cancel" class="btn">取消</button>
+            </div>
+        </div>
+        <div id="acct-user" hidden>
+            <div class="row">
+                <img id="user-avatar" class="avatar" alt="">
+                <div class="grow">
+                    <div><span id="user-name" style="font-weight:600"></span><span id="user-vip" class="vip"></span></div>
+                    <div id="user-id" class="dim"></div>
+                </div>
+                <button id="btn-logout" class="btn danger">退出</button>
+            </div>
+        </div>
+        <div id="acct-error" class="error" hidden></div>
+    </section>
+
+    <section id="card-playlists" class="card" hidden>
+        <h2>我的歌单</h2>
+        <div id="playlist-list" class="playlist-list"></div>
+    </section>
+
+    <section id="card-tracks" class="card" hidden>
+        <div class="row">
+            <h2 id="tracks-title" class="grow" style="margin:0">歌单歌曲</h2>
+            <button id="btn-close-tracks" class="btn">返回</button>
+        </div>
+        <div class="row" style="margin:10px 0">
+            <span class="dim">导入到</span>
+            <select id="target-select" class="grow"></select>
+            <button id="btn-new-playlist" class="btn">新建歌单</button>
+        </div>
+        <div id="track-list" class="track-list"></div>
+        <div class="row">
+            <button id="btn-select-all" class="btn">全选</button>
+            <button id="btn-import-selected" class="btn primary">导入勾选</button>
+        </div>
+    </section>
+
+    <section id="card-progress" class="card" hidden>
+        <h2>导入进度</h2>
+        <div class="progress-bar"><i id="progress-fill" style="width:0%"></i></div>
+        <div id="progress-text" class="status-line"></div>
+        <button id="btn-import-cancel" class="btn" style="margin-top:10px">取消导入</button>
+    </section>
+</main>
+
+<script>
+(function () {
+    'use strict'
+    var $ = function (id) { return document.getElementById(id) }
+    var S = { account: { loggedIn: false }, login: { phase: 'idle' }, playlists: [], tracks: [], target: '' }
+
+    function show(id, on) { $(id).hidden = !on }
+    function err(msg) { show('acct-error', Boolean(msg)); $('acct-error').textContent = msg || '' }
+    function req(action, payload) {
+        return sdk.request(action, payload).then(function (r) {
+            if (!r.success) throw new Error(r.error || '请求失败')
+            return r.value
+        })
+    }
+
+    function renderAccount() {
+        var a = S.account, l = S.login, phase = l.phase
+        $('badge').textContent = a.loggedIn ? '已登录' : '未登录'
+        $('badge').className = 'badge' + (a.loggedIn ? ' on' : '')
+        show('acct-guest', !a.loggedIn && (phase === 'idle' || phase === 'error'))
+        show('acct-qr', !a.loggedIn && (phase === 'waiting' || phase === 'scanned' || phase === 'expired'))
+        show('acct-user', Boolean(a.loggedIn && a.user))
+        show('card-playlists', Boolean(a.loggedIn))
+        if (!a.loggedIn && phase === 'error') err(l.message || '登录失败')
+        if (l.qrDataUrl) $('qr-img').src = l.qrDataUrl
+        $('qr-phase').textContent = phase === 'scanned' ? '已扫码，请在手机确认'
+            : phase === 'expired' ? '二维码已过期，请重试' : '等待扫码'
+        if (a.loggedIn && a.user) {
+            $('user-avatar').src = a.user.avatarUrl || ''
+            $('user-name').textContent = a.user.nickname || '网易云用户'
+            $('user-vip').textContent = a.user.vipLabel || ''
+            $('user-id').textContent = 'UID ' + a.user.uid
+        }
+    }
+
+    function renderPlaylists() {
+        var box = $('playlist-list'); box.innerHTML = ''
+        S.playlists.forEach(function (p) {
+            var el = document.createElement('div'); el.className = 'playlist'
+            var img = document.createElement('img'); img.src = p.coverUrl || ''; img.alt = ''
+            var name = document.createElement('span'); name.className = 'name grow'; name.textContent = p.name
+            var count = document.createElement('span'); count.className = 'count'; count.textContent = p.trackCount + ' 首'
+            el.appendChild(img); el.appendChild(name); el.appendChild(count)
+            el.addEventListener('click', function () { openPlaylist(p) })
+            box.appendChild(el)
+        })
+    }
+
+    function openPlaylist(p) {
+        show('card-tracks', true)
+        $('tracks-title').textContent = p.name
+        req('ncm:playlistTracks', { id: p.id, offset: 0, limit: 200 }).then(function (page) {
+            S.tracks = page.songs || []
+            renderTracks()
+        }).catch(function (e) { err(String(e.message || e)) })
+    }
+
+    function renderTracks() {
+        var box = $('track-list'); box.innerHTML = ''
+        S.tracks.forEach(function (s) {
+            var row = document.createElement('label'); row.className = 'track'
+            var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true
+            var t = document.createElement('span'); t.className = 't'; t.textContent = s.name
+            var a = document.createElement('span'); a.className = 'a'; a.textContent = s.singer
+            cb.dataset.song = JSON.stringify(s)
+            row.appendChild(cb); row.appendChild(t); row.appendChild(a)
+            box.appendChild(row)
+        })
+    }
+
+    function loadTargets() {
+        req('ncm:hostPlaylists').then(function (list) {
+            var sel = $('target-select'); sel.innerHTML = ''
+            (list || []).forEach(function (p) {
+                var opt = document.createElement('option'); opt.value = p.id; opt.textContent = p.name
+                sel.appendChild(opt)
+            })
+            if (S.target) sel.value = S.target
+        }).catch(function () {})
+    }
+
+    function renderProgress(p) {
+        show('card-progress', true)
+        var pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0
+        $('progress-fill').style.width = pct + '%'
+        $('progress-text').textContent = (p.message || (p.stage === 'fetch' ? '正在拉取歌曲…' : '导入中…')) +
+            (p.total > 0 ? '（' + p.done + '/' + p.total + '）' : '')
+        if (p.phase === 'done' || p.phase === 'error' || p.phase === 'cancelled') {
+            setTimeout(function () { show('card-progress', false) }, 2500)
+        }
+    }
+
+    $('btn-login').addEventListener('click', function () {
+        err('')
+        req('ncm:loginStart').then(function (l) { S.login = l; renderAccount() })
+            .catch(function (e) { err(String(e.message || e)) })
+    })
+    $('btn-cancel').addEventListener('click', function () {
+        req('ncm:loginCancel').then(function (l) { S.login = l; renderAccount() })
+    })
+    $('btn-logout').addEventListener('click', function () {
+        req('ncm:logout').then(function () {
+            S.account = { loggedIn: false }; S.login = { phase: 'idle' }
+            S.playlists = []; renderAccount(); renderPlaylists()
+        })
+    })
+    $('btn-close-tracks').addEventListener('click', function () { show('card-tracks', false) })
+    $('btn-select-all').addEventListener('click', function () {
+        var boxes = $('track-list').querySelectorAll('input[type=checkbox]')
+        var all = Array.prototype.every.call(boxes, function (b) { return b.checked })
+        Array.prototype.forEach.call(boxes, function (b) { b.checked = !all })
+    })
+    $('btn-import-selected').addEventListener('click', function () {
+        var boxes = $('track-list').querySelectorAll('input[type=checkbox]:checked')
+        var songs = Array.prototype.map.call(boxes, function (b) { return JSON.parse(b.dataset.song) })
+        if (!songs.length) return
+        var target = $('target-select').value ? { playlistId: $('target-select').value } : {}
+        req('ncm:importStart', { songs: songs, target: target })
+            .catch(function (e) { err(String(e.message || e)) })
+    })
+    $('btn-new-playlist').addEventListener('click', function () {
+        var sel = $('target-select')
+        var opt = document.createElement('option'); opt.value = ''; opt.textContent = '（新建：以来源歌单命名）'
+        sel.insertBefore(opt, sel.firstChild); sel.value = ''
+    })
+    $('btn-import-cancel').addEventListener('click', function () { req('ncm:importCancel') })
+
+    sdk.on('ncm:loginState', function (l) {
+        S.login = l
+        if (l.account) S.account = l.account
+        renderAccount()
+        if (l.account && l.account.loggedIn) loadPlaylists()
+    })
+    sdk.on('ncm:accountUpdated', function (a) { S.account = a; renderAccount() })
+    sdk.on('ncm:importProgress', renderProgress)
+
+    function loadPlaylists() {
+        req('ncm:playlists').then(function (list) {
+            S.playlists = list || []; renderPlaylists(); loadTargets()
+        }).catch(function () {})
+    }
+
+    req('ncm:getStatus').then(function (s) {
+        S.account = s.account || { loggedIn: false }
+        S.login = s.login || { phase: 'idle' }
+        renderAccount()
+        if (S.account.loggedIn) loadPlaylists()
+    }).catch(function (e) { err(String(e.message || e)) })
+})()
+</script>
+</body>
+</html>

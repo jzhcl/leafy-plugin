@@ -8,7 +8,10 @@
  * 插件侧主键在**顶层 `pluginSongId`**，`meta` 里没有它（`meta` 是 `SongMeta`）。
  * 写插件时按这个形状取值，不要假定主键在 `meta` 里。
  */
-import { bootstrap, call, type NcmResponse } from './ncm.ts'
+import { bootstrap, call, getCredentials, type NcmResponse } from './ncm.ts'
+import { Session } from './session.ts'
+import { PlaylistImporter } from './playlist-import.ts'
+import { registerSessionActions, registerPlaylistActions } from './settings-view.ts'
 import { QUALITY_TO_LEVEL, mergeDetail, toSong, toLyric } from './mapper.ts'
 import { matchLyricLine, shouldComplete } from './lyricHint.ts'
 
@@ -17,10 +20,10 @@ const ok = (res: NcmResponse | undefined): boolean =>
 
 /** 宿主传入的注册入参形状（与 lp.d.ts 的 PluginContext 对齐，这里只取用到的部分） */
 interface SetupCtx {
-    pluginId: string
-    logger?: { info(...args: unknown[]): void }
+    storage: PluginStorage
+    logger: { info(...args: unknown[]): void }
     registerCommand(command: string, handler: (args: any) => unknown): void
-    sdk?: { storage?: PluginStorage }
+    view: PluginView
 }
 
 interface SearchArgs {
@@ -102,6 +105,12 @@ async function fillLyricHints(keyword: string, items: leafy.Plugin.SearchItem[])
 /** 宿主加载入口：setup 只调一次，5 个命令按清单声明注册。 */
 export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
     await bootstrap(ctx)
+    // 会话：扫码登录 + 定时换票。action 注册在视图侧，定时器生命周期跟随插件。
+    const session = new Session(ctx as PluginContext, getCredentials())
+    session.ensureSessionRefresh()
+    registerSessionActions(ctx as PluginContext, session)
+    const importer = new PlaylistImporter(ctx as PluginContext, session)
+    registerPlaylistActions(ctx as PluginContext, session, importer)
 
     ctx.registerCommand('search', async ({ keyword = '', page = 1, pageSize = 20 }: SearchArgs = {}) => {
         const size = Math.max(1, Number(pageSize) || 20)
@@ -163,11 +172,12 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
         return ok(res) ? toLyric(res.body) : { success: false }
     })
 
-    ctx.logger?.info?.(`插件 ${ctx.pluginId} 已初始化`)
+    ctx.logger.info('网易云音乐插件已初始化')
 
     return {
         dispose() {
-            // 没有需要清理的定时器 / 连接；保留形状方便以后扩展
+            // 扫码轮询与换票定时器不能跨插件生命周期存活
+            session.dispose()
         },
     }
 }

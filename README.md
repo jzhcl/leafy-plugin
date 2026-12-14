@@ -34,4 +34,24 @@ node dev/contract.mjs           # 用 leafy 的 PluginInstance 走真实宿主�
 - `getSongLyric` 返回 `lyric / tlyric / rlyric` 文本；`klyric` 是原始 YRC 文本，leafy 契约要结构化逐字数组，二期解析后再返回。
 - `supportQualities` 只按搜索结果能证实的 `h / sq / privilege.maxbr` 保守推断到 SQ，不虚标 Hi-Res / Master。
 - 未登录或版权受限时 `getSongLink` 返回 `null` 是合法结果，探针不伪断言一定有 URL。
-- 登录 / `page.html` 设置页、宿主安装按钮均为二期。
+- 登录、歌单导入、偏好设置与宿主安装按钮均为二期。
+
+## 自定义页面
+
+`page.html` 由 `plugin.json` 的顶层 `page: true` 声明，宿主在插件详情页以 modal（960×680 上限）里的 `sandbox="allow-scripts"` iframe 加载。**宿主已提供 modal 外壳，iframe 就是内容区**：页面不再画第二层对话框，也不做侧栏 / 多页 / 统计卡那类应用外壳，只排「标题行 + 单列主体 + 动作条」。
+
+主体是两块：账号（loading / guest / 扫码 waiting·scanned·expired / user）与用户数据导入（未登录 / 歌单列表 / 歌单详情勾选 / 导入进度），状态都在同一屏内切换，槽位结构参考老项目 `settings.html`。
+
+宿主在 iframe 加载时**注入主题变量**（`--color-*`，写到页面 `:root`），并**提供页面 ⇄ 插件后端的双向通信桥**（`sdk.js`，每个插件包内一份），因此：
+
+- 页面颜色一律用宿主变量（`var(--color-page, 兜底)`），随宿主主题切换自动适配，不带自己的亮暗色板；
+- 页面仍是单文件自包含（内联 CSS / JS），唯一例外是通信用的 `<script src="./sdk.js">`；
+- 不写死版本号，也不直接用 `localStorage` / `fetch` / `window.parent`；iframe 是 opaque origin，这些不可用。与后端的交互一律走 `sdk`；
+- 通信 API：
+  - `sdk.handle(action, handler)` —— 处理后端 `ctx.view.request` 发来的请求；
+  - `sdk.request(action, payload)` —— 主动请求后端（对应 `ctx.view.handle`），`Promise<Result<T>>`；
+  - `sdk.on(action, handler)` —— 订阅后端 `ctx.view.send` 的单向推送（状态变化 / 进度）。
+  - Result 统一 `{success:true,value} | {success:false,error}`，由 sdk.js 构造；
+- 标题栏不放关闭 ×（宿主不接页面消息，点了关不掉），关闭走 ESC / 点蒙层。
+
+已安装的旧实例不会自动刷新已安装清单里的 `page` 字段，本地验收需重新安装或更新一次插件。
