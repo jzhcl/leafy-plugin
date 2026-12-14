@@ -66,19 +66,60 @@ export function mergeDetail(search: RawSong, detail?: RawSong): RawSong {
     }
 }
 
-/** lyric 接口的原始结构（只声明用到的三层） */
+/** /lyric/new 的响应结构（只声明用到的四层） */
 interface RawLyricBody {
     lrc?: { lyric?: string }
     tlyric?: { lyric?: string }
     romalrc?: { lyric?: string }
+    /** 逐字歌词：唯一的 klyric 来源（历史 klyric 字段恒空，已废弃） */
+    yrc?: { lyric?: string }
 }
 
-/** lrc / tlyric / romalrc 是文本；klyric 原始 YRC 文本需解析成逐字数组，二期再返回。 */
+/** yrc 行头 `[行起始毫秒,行持续毫秒]` */
+const YRC_LINE = /^\[(\d+),(\d+)]/
+/** yrc 字组 `(字起始毫秒,字持续毫秒,语言标记)`，其后的文本属于该字 */
+const YRC_WORD = /\((\d+),(\d+),(\d+)\)/g
+
+/**
+ * 网易 yrc（逐字歌词）→ KrcLine[]（宿主契约）。
+ *
+ * 实测样本（/lyric/new 的 yrc.lyric）：
+ *   `[19420,1800](19420,430,0)还(19850,460,0)记(20310,210,0)得(20520,700,0)吗`
+ * 行头给整行起止，每个时间组后的文本是该字唱词；第三位语言标记契约无对应语义，丢弃。
+ * 时间单位本身就是毫秒，无需换算。yrc 里混有 credit JSON 行，按行头不匹配跳过。
+ * 文本用「时间组之间的切片」提取，唱词里出现 `(` 也不会截断。
+ */
+export function parseYrc(yrc: unknown): KrcLine[] {
+    if (typeof yrc !== 'string' || !yrc) return []
+    const lines: KrcLine[] = []
+    for (const raw of yrc.split('\n')) {
+        const line = raw.trim()
+        const head = YRC_LINE.exec(line)
+        if (!head) continue
+        const rest = line.slice(head[0].length)
+        const words: KrcLine['words'] = []
+        let cursor = 0
+        let prev: KrcLine['words'][number] | null = null
+        for (const m of rest.matchAll(YRC_WORD)) {
+            if (prev) prev.word = rest.slice(cursor, m.index)
+            prev = { start: Number(m[1]), duration: Number(m[2]), word: '' }
+            words.push(prev)
+            cursor = (m.index ?? 0) + m[0].length
+        }
+        if (prev) prev.word = rest.slice(cursor)
+        if (words.length > 0) lines.push({ start: Number(head[1]), duration: Number(head[2]), words })
+    }
+    return lines
+}
+
+/** /lyric/new 的 lrc/tlyric/romalrc 是文本；yrc 解析成逐字数组 klyric（无逐字时字段缺席）。 */
 export function toLyric(body: RawLyricBody = {}): leafy.Plugin.SongLyric | { success: false } {
     const lyric = body.lrc?.lyric
     if (!lyric) return { success: false }
     const out: leafy.Plugin.SongLyric = { lyric }
     if (body.tlyric?.lyric) out.tlyric = body.tlyric.lyric
     if (body.romalrc?.lyric) out.rlyric = body.romalrc.lyric
+    const klyric = parseYrc(body.yrc?.lyric)
+    if (klyric.length > 0) out.klyric = klyric
     return out
 }

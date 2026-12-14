@@ -168,7 +168,8 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
 
     ctx.registerCommand('getSongLyric', async ({ pluginSongId }: LyricArgs = {}) => {
         if (!pluginSongId) return { success: false }
-        const res = await call('lyric', { id: pluginSongId })
+        // /lyric/new 一次返回 lrc / tlyric / romalrc / yrc（逐字），无需再请求旧 /lyric
+        const res = await call('lyric_new', { id: pluginSongId })
         return ok(res) ? toLyric(res.body) : { success: false }
     })
 

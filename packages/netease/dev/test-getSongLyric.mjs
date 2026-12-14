@@ -8,8 +8,8 @@ const SONG_ID = '167882'
 export async function run(cookie) {
     const commands = await load(cookie)
 
-    // 直连一次作为基准：命令层必须拿到同样的歌词，而不是恒空的 { success: false }
-    const direct = await call('lyric', { id: SONG_ID })
+    // 直连 /lyric/new 作基准：命令层必须拿到同样的 lrc，且从中解析出逐字
+    const direct = await call('lyric_new', { id: SONG_ID })
     const expected = direct?.body?.lrc?.lyric
     assert(typeof expected === 'string' && expected.includes('[00:'), '基准歌词无效')
 
@@ -20,9 +20,19 @@ export async function run(cookie) {
     assert(res.lyric === expected, '命令结果与直连歌词不一致')
     if (res.tlyric) assert(typeof res.tlyric === 'string', 'tlyric 不是字符串')
 
+    // 逐字歌词：yrc 必须解析成 KrcLine[]，而不是把原始文本塞进 klyric
+    assert(Array.isArray(res.klyric) && res.klyric.length > 0, 'klyric 缺失（逐字歌词没解析）')
+    const line = res.klyric[0]
+    assert(typeof line.start === 'number' && line.start >= 0, 'klyric 行 start 无效')
+    assert(typeof line.duration === 'number' && line.duration > 0, 'klyric 行 duration 无效')
+    assert(Array.isArray(line.words) && line.words.length > 0, 'klyric 行 words 为空')
+    const word = line.words[0]
+    assert(typeof word.word === 'string' && word.word.length > 0, '逐字 word 文本为空')
+    assert(typeof word.start === 'number' && word.start >= 0, '逐字 word start 无效')
+
     // 缺 pluginSongId → 明确失败，不猜
     const noArg = await commands.get('getSongLyric')({})
     assert(noArg?.success === false, '缺 pluginSongId 时应返回 { success: false }')
 
-    return `lyric=${res.lyric.length}字符 tlyric=${res.tlyric ? '有' : '无'}`
+    return `lyric=${res.lyric.length}字符 klyric=${res.klyric.length}行/${res.klyric[0].words.length}字 首字="${word.word}"`
 }
