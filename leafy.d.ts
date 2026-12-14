@@ -83,7 +83,7 @@ declare namespace leafy {
     }
 
     namespace Plugin {
-        /** 创建歌曲时提交的数据；pluginId 可自填，排除 local */
+        /** 创建歌曲时提交的数据；pluginId 可自填（排除 local），不填由宿主补 */
         interface Song {
             pluginSongId: string
             name: string
@@ -98,13 +98,14 @@ declare namespace leafy {
             pluginId?: string
         }
 
-        /** 创建歌单时提交的数据 */
+        /** 创建歌单时提交的数据；pluginId 不填由宿主补 */
         interface Playlist {
             name: string
             description?: string
             pic?: string
-            pluginId: string
-            [property: string]: unknown
+            pluginId?: string
+            pluginPlaylistId?: string
+            meta?: { [property: string]: unknown }
         }
     }
 }

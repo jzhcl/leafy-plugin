@@ -165,6 +165,22 @@ export class Session {
         return ''
     }
 
+    /** vip/info 响应里的到期时间字段；版本间路径不一，逐个试，取不到返回 0 */
+    private extractVipExpire(body: any): number {
+        const d = body?.data ?? body ?? {}
+        const candidates = [
+            d.vipExpireTime, d.expireTime, d.endTime,
+            d.vipInfo?.vipExpireTime, d.vipInfo?.expireTime,
+            d.redplus?.expireTime, d.redPlus?.expireTime,
+        ]
+        for (const raw of candidates) {
+            const n = Number(raw ?? 0)
+            if (!Number.isFinite(n) || n <= 0) continue
+            return n < 1e11 ? n * 1000 : n // 秒时间戳补成毫秒
+        }
+        return 0
+    }
+
     private async fetchStatus(): Promise<AccountSnapshot> {
         if (!this.credentials.getMUSIC_U()) return { loggedIn: false }
         const res = await call('login_status', {})
@@ -172,9 +188,18 @@ export class Session {
         const profile = body.profile
         if (!profile || !profile.userId) return { loggedIn: false }
         const vipType = Number(profile.vipType ?? 0) || 0
-        // 会员到期时间：profile / account 两处都试（接口版本差异），只在 VIP 时带上
-        const rawExpire = profile.vipExpireTime ?? body.account?.vipExpireTime
-        const expireMs = Number(rawExpire ?? 0) || 0
+
+        // 会员到期时间：login_status 常不带，VIP 时额外查 vip/info；失败不影响主流程
+        let expireMs = Number(profile.vipExpireTime ?? body.account?.vipExpireTime ?? 0) || 0
+        if (vipType > 0 && expireMs <= 0) {
+            try {
+                const vipRes = await call('vip_info', { uid: profile.userId })
+                if (vipRes?.status === 200 && Number(vipRes.body?.code) === 200) {
+                    expireMs = this.extractVipExpire(vipRes.body)
+                }
+            } catch { /* 拿不到就不显示 */ }
+        }
+
         return {
             loggedIn: true,
             user: {

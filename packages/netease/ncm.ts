@@ -35,6 +35,9 @@ export interface NcmResponse {
  */
 export async function bootstrap(ctx: { storage: PluginStorage }): Promise<void> {
     if (booted) return
+    // api-enhanced 的 song_url_v1 等模块 require('dotenv').config()，dotenv v17 会往 stdout
+    // 打 tip 日志污染插件协议道，这里在首次 require 前静默
+    process.env.DOTENV_CONFIG_QUIET ??= 'true'
     pkgRoot = dirname(require.resolve(PKG))
 
     const util = require(pkgFile('util', 'index.js')) as CredentialUtil
