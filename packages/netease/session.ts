@@ -39,6 +39,8 @@ export interface AccountUser {
     avatarUrl: string
     vipType: number
     vipLabel: string
+    /** 会员到期时间（ms 时间戳）；0 / 缺失表示非会员或接口没给，页面据此决定是否显示 */
+    vipExpireAt?: number
 }
 export interface AccountSnapshot {
     loggedIn: boolean
@@ -170,6 +172,9 @@ export class Session {
         const profile = body.profile
         if (!profile || !profile.userId) return { loggedIn: false }
         const vipType = Number(profile.vipType ?? 0) || 0
+        // 会员到期时间：profile / account 两处都试（接口版本差异），只在 VIP 时带上
+        const rawExpire = profile.vipExpireTime ?? body.account?.vipExpireTime
+        const expireMs = Number(rawExpire ?? 0) || 0
         return {
             loggedIn: true,
             user: {
@@ -178,6 +183,7 @@ export class Session {
                 avatarUrl: typeof profile.avatarUrl === 'string' ? profile.avatarUrl : '',
                 vipType,
                 vipLabel: this.vipLabelOf(vipType),
+                ...(vipType > 0 && expireMs > 0 ? { vipExpireAt: expireMs } : {}),
             },
         }
     }

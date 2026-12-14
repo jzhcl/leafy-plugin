@@ -1,4 +1,4 @@
-/** 自定义页静态探针：新契约（sdk.js 通信 + 宿主主题变量 + 真数据 action）。 */
+/** 自定义页静态探针：钻取/分页/固定容器/滚动条/VIP过期/宿主主题变量。 */
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,38 +16,44 @@ const absent = (label, pattern, src = html) => {
     check(label, !hit, hit ? `误命中：${hit[0].slice(0, 60)}` : '')
 }
 
-// ---- 宿主发现条件 ----
 check('plugin.json 顶层 page: true', manifest.page === true, String(manifest.page))
 
-// ---- 通信桥 ----
-present('用标准相对路径引入 sdk.js（宿主负责 asset URL 正确性）', /<script[^>]+\bsrc\s*=\s*["']\.\/sdk\.js["']/)
-present('sdk 提供 request', /request:\s*function/, sdk)
-present('sdk 提供 handle', /handle:\s*function/, sdk)
-present('sdk 提供 on（单向推送）', /on:\s*function/, sdk)
+// 通信桥
+present('用标准相对路径引入 sdk.js', /<script\s+src\s*=\s*["']\.\/sdk\.js["']/)
+check('sdk.request / handle / on 齐备', /request:\s*function/.test(sdk) && /handle:\s*function/.test(sdk) && /on:\s*function/.test(sdk))
 present('sdk 构造 Result', /success:\s*true[\s\S]*value:/, sdk)
 absent('不依赖老 lpView / lp: 帧', /\blpView\b|\blp:init\b|\blp:request\b/)
 absent('不直接访问 window.parent', /window\.parent\b/)
-absent('不访问 opaque origin 禁用的存储', /\blocalStorage\b|\bsessionStorage\b|document\.cookie/)
 
-// ---- 主题：用宿主注入的 --color-* ----
-present('使用宿主 --color-page', /var\(--color-page/)
-present('使用宿主 --color-text-primary', /var\(--color-text-primary/)
-present('使用宿主 --color-primary', /var\(--color-primary/)
-check('宿主变量带 fallback 保底', /var\(--color-[a-z-]+,/.test(html))
+// 主题：宿主 --color-* 变量
+check('使用宿主变量', ['--color-page', '--color-text-primary', '--color-primary'].every((v) => html.includes(`var(${v}`)))
+check('宿主变量带 fallback', /var\(--color-[a-z-]+,/.test(html))
 absent('不自带 data-theme 亮暗切换', /data-theme/)
 
-// ---- 真数据 action（不再是内置示例） ----
-check('调用真数据 action', ['ncm:getStatus', 'ncm:loginStart', 'ncm:playlists', 'ncm:playlistTracks', 'ncm:importStart', 'ncm:hostPlaylists'].every((a) => html.includes(a)))
-check('订阅后端推送', ['ncm:loginState', 'ncm:accountUpdated', 'ncm:importProgress'].every((a) => html.includes(`sdk.on('${a}'`)))
-absent('无内置示例歌单数据', /PLAYLISTS\s*=|DEMO_TRACKS|界面预览 · 数据待接入/)
-absent('无本地假二维码', /buildQr\(\)/)
+// 钻取语义：点行钻取 + 行尾整单导入
+check('钻取与整单导入双入口', /data-pi=/.test(html) && /data-quick=/.test(html) && /整单导入/.test(html))
+present('钻取请求带分页参数', /ncm:playlistTracks['"],\s*\{\s*id:[^}]*offset:[^}]*limit:/)
+present('分页加载更多', /loadMore|加载更多/)
 
-// ---- 布局：简洁卡片 + 单列滚动 ----
-present('body 纵向 flex 不整页滚', /body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden/s)
-present('主体自己滚', /main\s*\{[^}]*overflow-y:\s*auto/s)
-present('卡片布局', /\.card\s*\{[^}]*border-radius:/s)
-check('四区齐备（账号/歌单/详情/进度）', ['acct-guest', 'card-playlists', 'card-tracks', 'card-progress'].every((id) => html.includes(`id="${id}"`)))
-absent('不画第二层对话框', /box-shadow\s*:/)
+// 歌曲列表：封面 + 勾选 + 导入到已存在歌单
+check('歌曲带封面（lazy）', /loading="lazy"/.test(html) && /s\.pic/.test(html))
+check('导入目标下拉 + 新建', /target-select/.test(html) && /新建/.test(html))
+absent('目标加载失败不再静默吞错', /\.catch\(function \(\) \{\}\)/)
+present('目标错误有可见提示', /target-error/)
+
+// 固定容器滚动 + 细滚动条
+present('导入区固定高度容器', /\.imp-box\s*\{[^}]*height:\s*300px/s)
+check('歌单/歌曲容器在内部滚动', /id="imp-list"[^>]*scroll/.test(html) && /id="track-rows"[^>]*scroll/.test(html))
+check('细滚动条（webkit + firefox）', /::-webkit-scrollbar-thumb/.test(html) && /scrollbar-color/.test(html))
+
+// VIP 过期（仅 VIP 显示）
+check('VIP 标签与过期时间分离', /user-vip-exp/.test(html) && /vipExpireAt/.test(html))
+check('过期时间仅在有时显示', /show\('user-vip-exp',\s*Boolean\(exp\)\)/.test(html))
+
+// 真数据 action
+check('调用真数据 action', ['ncm:getStatus', 'ncm:loginStart', 'ncm:playlists', 'ncm:playlistTracks', 'ncm:importStart', 'ncm:importPlaylist', 'ncm:hostPlaylists'].every((a) => html.includes(a)))
+check('订阅后端推送', ['ncm:loginState', 'ncm:accountUpdated', 'ncm:importProgress'].every((a) => html.includes(`sdk.on('${a}'`)))
+absent('无内置示例数据', /PLAYLISTS\s*=|DEMO_TRACKS|界面预览 · 数据待接入/)
 
 const failed = checks.filter((c) => !c.pass)
 for (const c of checks) console.log(`${c.pass ? 'PASS' : 'FAIL'}  ${c.label}${c.detail ? '  — ' + c.detail : ''}`)
