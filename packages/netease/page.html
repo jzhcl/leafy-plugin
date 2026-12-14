@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>网易云音乐 · 账号与歌单</title>
-<!-- 宿主通信 SDK（随插件目录安装）；主题变量由宿主注入到 :root -->
-<script src="./sdk.js"></script>
+<!-- 宿主通信 SDK 在下方动态加载（asset 协议下相对路径会解析错，见脚本内说明）；
+     主题变量由宿主注入到 :root -->
 <style>
 /* 颜色全部走宿主注入的 --color-*；fallback 仅供宿主未注入时保底。
    主题切换时宿主重新注入变量，页面无需自带亮暗两套色板。 */
@@ -167,8 +167,34 @@ select {
 </main>
 
 <script>
-(function () {
+/**
+ * SDK 加载器：asset 协议下整条文件路径被编码成单个 URL 段（C%3A%2FUsers%2F...），
+ * iframe 里用相对路径引用 sdk.js 会解析成 http://asset.localhost/sdk.js（根路径）→ 403。
+ * 因此从本页 URL 反推出 sdk.js 的绝对 asset 地址，动态插入后再启动主逻辑。
+ * file:// 源（非 asset 协议）下相对路径正常，直接用即可。
+ */
+;(function () {
     'use strict'
+    function sdkSrc() {
+        if (location.protocol === 'file:') return './sdk.js'
+        var raw = decodeURIComponent(location.pathname.replace(/^\//, ''))
+        var slash = raw.lastIndexOf('/')
+        var dir = slash >= 0 ? raw.slice(0, slash + 1) : ''
+        return location.origin + '/' + encodeURIComponent(dir + 'sdk.js')
+    }
+    var tag = document.createElement('script')
+    tag.src = sdkSrc()
+    tag.onload = function () { main() }
+    tag.onerror = function () {
+        var box = document.getElementById('acct-error')
+        if (box) {
+            box.hidden = false
+            box.textContent = '通信组件加载失败，请关闭后重新打开插件页面'
+        }
+    }
+    document.head.appendChild(tag)
+
+    function main() {
     var $ = function (id) { return document.getElementById(id) }
     var S = { account: { loggedIn: false }, login: { phase: 'idle' }, playlists: [], tracks: [], target: '' }
 
@@ -314,6 +340,7 @@ select {
         renderAccount()
         if (S.account.loggedIn) loadPlaylists()
     }).catch(function (e) { err(String(e.message || e)) })
+    } // end main
 })()
 </script>
 </body>

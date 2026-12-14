@@ -6,6 +6,7 @@ import * as getSongLink from './test-getSongLink.mjs'
 import * as getSongLyric from './test-getSongLyric.mjs'
 import * as login from './test-login.mjs'
 import * as playlist from './test-playlist.mjs'
+import './test-sdk-url.mjs'
 
 const suites = [search, searchSuggest, hotSearch, getSongLink, getSongLyric, login, playlist]
 const count = { PASS: 0, FAIL: 0, SKIP: 0 }

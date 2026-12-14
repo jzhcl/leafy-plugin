@@ -3,7 +3,7 @@
   "name": "网易云音乐",
   "label": "NCM",
   "icon": "./icon.svg",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "基于 @neteasecloudmusicapienhanced/api 的网易云音源插件",
   "author": "leafy",
   "main": "./index.ts",

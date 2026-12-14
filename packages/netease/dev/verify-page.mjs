@@ -20,7 +20,7 @@ const absent = (label, pattern, src = html) => {
 check('plugin.json 顶层 page: true', manifest.page === true, String(manifest.page))
 
 // ---- 通信桥 ----
-present('引入本地 sdk.js', /<script[^>]+\bsrc\s*=\s*["']\.\/sdk\.js["']/)
+present('动态加载本地 sdk.js（asset 协议下相对路径会 403）', /encodeURIComponent\(dir \+ 'sdk\.js'\)/)
 present('sdk 提供 request', /request:\s*function/, sdk)
 present('sdk 提供 handle', /handle:\s*function/, sdk)
 present('sdk 提供 on（单向推送）', /on:\s*function/, sdk)
