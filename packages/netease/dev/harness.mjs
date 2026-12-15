@@ -1,4 +1,5 @@
 import { setup } from '../index.ts'
+import { contractErrors } from '../../../../leafy/plugin-host/errors.mjs'
 
 const noopLogger = {
     info() {}, warn() {}, error() {}, debug() {},
@@ -38,6 +39,7 @@ export function makeCtx(cookie) {
             onOpen() {}, onClose() {},
         },
         sdk: {
+            errors: contractErrors,
             createSong: async () => ({ success: true, value: 'song-dev' }),
             createPlaylist: async () => ({ success: true, value: 'playlist-dev' }),
             addSongsToPlaylist: async () => ({ success: true, value: true }),

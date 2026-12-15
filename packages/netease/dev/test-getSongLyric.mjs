@@ -13,12 +13,13 @@ export async function run(cookie) {
     const expected = direct?.body?.lrc?.lyric
     assert(typeof expected === 'string' && expected.includes('[00:'), '基准歌词无效')
 
-    const res = await commands.get('getSongLyric')({ pluginSongId: SONG_ID })
-    assert(res.success !== false, 'getSongLyric 返回失败（宿主的 pluginSongId 没接上？）')
+    const res = await commands.get('getSongLyric')({ song: { pluginSongId: SONG_ID } })
+    assert(res && typeof res === 'object', 'getSongLyric 未返回歌词对象')
     assert(typeof res.lyric === 'string' && res.lyric.length > 0, 'lyric 为空')
     assert(res.lyric.includes('[00:'), 'lyric 不是 LRC 文本')
     assert(res.lyric === expected, '命令结果与直连歌词不一致')
     if (res.tlyric) assert(typeof res.tlyric === 'string', 'tlyric 不是字符串')
+    assert(!('success' in res), '成功结果不应再带 success 字段')
 
     // 逐字歌词：yrc 必须解析成 KrcLine[]，而不是把原始文本塞进 klyric
     assert(Array.isArray(res.klyric) && res.klyric.length > 0, 'klyric 缺失（逐字歌词没解析）')
@@ -30,9 +31,12 @@ export async function run(cookie) {
     assert(typeof word.word === 'string' && word.word.length > 0, '逐字 word 文本为空')
     assert(typeof word.start === 'number' && word.start >= 0, '逐字 word start 无效')
 
-    // 缺 pluginSongId → 明确失败，不猜
-    const noArg = await commands.get('getSongLyric')({})
-    assert(noArg?.success === false, '缺 pluginSongId 时应返回 { success: false }')
+    // 缺 song / pluginSongId → 抛 bad-request
+    for (const badArgs of [{}, { song: {} }]) {
+        let err = null
+        try { await commands.get('getSongLyric')(badArgs) } catch (e) { err = e }
+        assert(err?.code === 'bad-request', `缺 song.pluginSongId 应抛 bad-request，实际：${err?.code ?? err}`)
+    }
 
     return `lyric=${res.lyric.length}字符 klyric=${res.klyric.length}行/${res.klyric[0].words.length}字 首字="${word.word}"`
 }

@@ -83,6 +83,40 @@ declare namespace leafy {
     }
 
     namespace Plugin {
+        /** 搜索项：歌曲 + 本次搜索的补充信息（lyricSnippet 只在搜索页内存里活一轮，不落库） */
+        interface SearchItem extends Song {
+            /** 歌词命中片段（可含 <b> 高亮标记），插件原样返回 */
+            lyricSnippet?: string[]
+        }
+
+        /** search 的返回数据 */
+        interface SearchResult {
+            items: SearchItem[]
+            total?: number
+            isEnd?: boolean
+        }
+
+        /** getSongLyric 成功时返回的歌词；无歌词返回 { lyric: '' }，失败 throw */
+        interface SongLyric {
+            lyric: string
+            tlyric?: string
+            klyric?: KrcLine[]
+            rlyric?: string | KrcLine[]
+            [property: string]: unknown
+        }
+
+        /** getSongLink 成功时返回的链接数据 */
+        interface SongLink {
+            /** 是否为试听片段；true 时 trial 给出可听区间 */
+            isTrial: boolean
+            trial?: { startMs: number; endMs: number }
+            /** 实际交付音质（可能低于请求档位） */
+            quality: Quality
+            /** 链接有效期（秒）；缺省时不缓存 */
+            expiresIn?: number
+            url: string
+        }
+
         /** 创建歌曲时提交的数据；pluginId 可自填（排除 local），不填由宿主补 */
         interface Song {
             pluginSongId: string
@@ -188,8 +222,27 @@ interface PluginView {
     handle(action: string, handler: (event: any) => any): void
 }
 
+/** 预置契约错误构造器：实例 throw 后由宿主读取 code 与 message；message 直接作为用户提示文案 */
+type ContractErrorConstructor<C extends string> = new (message?: string) => Error & { readonly code: C }
+
+/** 预置契约错误类：throw new sdk.errors.RequireVIPError('该歌曲仅会员可播放') */
+interface PluginErrors {
+    /** 入参不合法（code: 'bad-request'） */
+    readonly BadRequest: ContractErrorConstructor<'bad-request'>
+    /** 需要登录（code: 'login-required'） */
+    readonly RequireLoginError: ContractErrorConstructor<'login-required'>
+    /** 需要会员权限（code: 'vip-required'） */
+    readonly RequireVIPError: ContractErrorConstructor<'vip-required'>
+    /** 上游网络/接口失败，可重试（code: 'network'） */
+    readonly NetworkError: ContractErrorConstructor<'network'>
+    /** 资源不可用：无此歌 / 下架 / 无版权 / 无歌词等（code: 'unavailable'） */
+    readonly UnavailableError: ContractErrorConstructor<'unavailable'>
+}
+
 /** 业务能力：跨进程调用，统一返回 Result<T> */
 interface PluginSDK {
+    /** 预置契约错误类 */
+    errors: PluginErrors
     /** pluginId 可自填（排除 local）；填了宿主就不再覆盖 */
     createSong(song: leafy.Plugin.Song): Promise<Result<string>>
     createPlaylist(playlist: leafy.Plugin.Playlist): Promise<Result<string>>

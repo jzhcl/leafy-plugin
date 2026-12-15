@@ -7,6 +7,15 @@ export const QUALITY_TO_LEVEL: Record<string, string> = {
     Master: 'jymaster',
 }
 
+/** song_url_v1 响应的 level → 宿主 Quality（实际交付档位按响应回填，不按请求档位回显）。 */
+export const LEVEL_TO_QUALITY: Record<string, Quality> = {
+    standard: 'Standard',
+    exhigh: 'HQ',
+    lossless: 'SQ',
+    hires: 'Hi-Res',
+    jymaster: 'Master',
+}
+
 import { parseSongMeta, type RawMetaFields } from './meta.ts'
 
 /** cloudsearch / song_detail 返回的原始歌曲字段（两者并集，只声明用到的部分） */
@@ -112,10 +121,10 @@ export function parseYrc(yrc: unknown): KrcLine[] {
     return lines
 }
 
-/** /lyric/new 的 lrc/tlyric/romalrc 是文本；yrc 解析成逐字数组 klyric（无逐字时字段缺席）。 */
-export function toLyric(body: RawLyricBody = {}): leafy.Plugin.SongLyric | { success: false } {
+/** /lyric/new 的 lrc/tlyric/romalrc 是文本；yrc 解析成逐字数组 klyric（无逐字时字段缺席）。无歌词返回空 lyric。 */
+export function toLyric(body: RawLyricBody = {}): leafy.Plugin.SongLyric {
     const lyric = body.lrc?.lyric
-    if (!lyric) return { success: false }
+    if (!lyric) return { lyric: '' }
     const out: leafy.Plugin.SongLyric = { lyric }
     if (body.tlyric?.lyric) out.tlyric = body.tlyric.lyric
     if (body.romalrc?.lyric) out.rlyric = body.romalrc.lyric

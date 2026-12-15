@@ -4,15 +4,15 @@
  * 契约：导出 setup(ctx)，在 setup 里用 ctx.registerCommand 注册命令；
  * 宿主按 plugin.json 的 contributions 声明取用。命令 handler 收一个 args 对象。
  *
- * 命令入参形状由宿主决定：`{ pluginId, pluginSongId, meta, quality }`。
- * 插件侧主键在**顶层 `pluginSongId`**，`meta` 里没有它（`meta` 是 `SongMeta`）。
- * 写插件时按这个形状取值，不要假定主键在 `meta` 里。
+ * 命令入参：`getSongLink` 为 `{ song, quality }`，`getSongLyric` 为 `{ song }`；
+ * `song` 是宿主落库的 `leafy.Song`，源站主键在 `song.pluginSongId`。
+ * 成功直接返回业务数据，失败 throw。
  */
 import { bootstrap, call, getCredentials, type NcmResponse } from './ncm.ts'
 import { Session } from './session.ts'
 import { PlaylistImporter } from './playlist-import.ts'
 import { registerSessionActions, registerPlaylistActions } from './settings-view.ts'
-import { QUALITY_TO_LEVEL, mergeDetail, toSong, toLyric } from './mapper.ts'
+import { QUALITY_TO_LEVEL, LEVEL_TO_QUALITY, mergeDetail, toSong, toLyric } from './mapper.ts'
 import { matchLyricLine, shouldComplete } from './lyricHint.ts'
 
 const ok = (res: NcmResponse | undefined): boolean =>
@@ -24,6 +24,7 @@ interface SetupCtx {
     logger: { info(...args: unknown[]): void }
     registerCommand(command: string, handler: (args: any) => unknown): void
     view: PluginView
+    sdk: { errors: PluginErrors }
 }
 
 interface SearchArgs {
@@ -33,12 +34,12 @@ interface SearchArgs {
 }
 
 interface LinkArgs {
-    pluginSongId?: string | number
+    song?: { pluginSongId?: string | number }
     quality?: string
 }
 
 interface LyricArgs {
-    pluginSongId?: string | number
+    song?: { pluginSongId?: string | number }
 }
 
 /** 网易云 song_detail 一次最多传这么多 id，分片兜底 */
@@ -120,7 +121,8 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
             offset,
             limit: size,
         })
-        const result = ok(res) ? (res.body.result ?? {}) : {}
+        if (!ok(res)) throw new ctx.sdk.errors.NetworkError('网易云搜索接口请求失败')
+        const result = res.body.result ?? {}
         const rawSongs: any[] = result.songs ?? []
 
         const details = await fetchDetails(rawSongs.map((s) => String(s.id ?? '')).filter(Boolean))
@@ -144,7 +146,8 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
 
     ctx.registerCommand('searchSuggest', async ({ keyword = '' }: { keyword?: string } = {}) => {
         const res = await call('search_suggest', { keywords: String(keyword).trim() })
-        const result = ok(res) ? (res.body.result ?? {}) : {}
+        if (!ok(res)) throw new ctx.sdk.errors.NetworkError('网易云搜索建议接口请求失败')
+        const result = res.body.result ?? {}
         const names = ['songs', 'artists', 'albums'].flatMap((key) =>
             (result[key] ?? []).map((item: { name?: string }) => String(item?.name ?? '')).filter(Boolean),
         )
@@ -153,24 +156,56 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
 
     ctx.registerCommand('hotSearch', async () => {
         const res = await call('search_hot', {})
-        const hots: { first?: string }[] = ok(res) ? (res.body.result?.hots ?? []) : []
+        if (!ok(res)) throw new ctx.sdk.errors.NetworkError('网易云热门搜索接口请求失败')
+        const hots: { first?: string }[] = res.body.result?.hots ?? []
         return { items: hots.map((item) => String(item?.first ?? '')).filter(Boolean) }
     })
 
-    ctx.registerCommand('getSongLink', async ({ pluginSongId, quality = 'Standard' }: LinkArgs = {}) => {
-        if (!pluginSongId) return null
+    ctx.registerCommand('getSongLink', async ({ song, quality = 'Standard' }: LinkArgs = {}) => {
+        const { BadRequest, NetworkError, UnavailableError, RequireLoginError, RequireVIPError } = ctx.sdk.errors
+        const pluginSongId = song?.pluginSongId
+        if (!pluginSongId) throw new BadRequest('缺少歌曲标识')
         const res = await call('song_url_v1', {
             id: pluginSongId,
             level: QUALITY_TO_LEVEL[quality] ?? 'standard',
         })
-        return ok(res) ? (res.body.data?.[0]?.url ?? null) : null
+        if (!ok(res)) throw new NetworkError('网易云歌曲链接接口请求失败')
+        const d = res.body.data?.[0]
+        if (!d?.url) {
+            if (d?.fee === 1) {
+                throw getCredentials().getMUSIC_U()
+                    ? new RequireVIPError('该歌曲需要网易云音乐会员才能播放')
+                    : new RequireLoginError('该歌曲需要登录网易云音乐后才能播放')
+            }
+            throw new UnavailableError('该歌曲暂无可用播放链接')
+        }
+        const actual = LEVEL_TO_QUALITY[d.level]
+        if (!actual) throw new UnavailableError(`未知的音质档位：${String(d.level)}`)
+        const isTrial = d.freeTrialInfo != null
+        return {
+            isTrial,
+            ...(isTrial
+                ? {
+                    trial: {
+                        startMs: Number(d.freeTrialInfo.start ?? 0) * 1000,
+                        endMs: Number(d.freeTrialInfo.end ?? 0) * 1000,
+                    },
+                }
+                : {}),
+            quality: actual,
+            ...(typeof d.expi === 'number' ? { expiresIn: d.expi } : {}),
+            url: d.url,
+        }
     })
 
-    ctx.registerCommand('getSongLyric', async ({ pluginSongId }: LyricArgs = {}) => {
-        if (!pluginSongId) return { success: false }
+    ctx.registerCommand('getSongLyric', async ({ song }: LyricArgs = {}) => {
+        const { BadRequest, NetworkError } = ctx.sdk.errors
+        const pluginSongId = song?.pluginSongId
+        if (!pluginSongId) throw new BadRequest('缺少歌曲标识')
         // /lyric/new 一次返回 lrc / tlyric / romalrc / yrc（逐字），无需再请求旧 /lyric
         const res = await call('lyric_new', { id: pluginSongId })
-        return ok(res) ? toLyric(res.body) : { success: false }
+        if (!ok(res)) throw new NetworkError('网易云歌词接口请求失败')
+        return toLyric(res.body)
     })
 
     ctx.logger.info('网易云音乐插件已初始化')

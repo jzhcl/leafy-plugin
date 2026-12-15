@@ -33,7 +33,8 @@ node dev/contract.mjs           # 用 leafy 的 PluginInstance 走真实宿主�
 
 - `getSongLyric` 返回 `lyric / tlyric / rlyric` 文本；`klyric` 是原始 YRC 文本，leafy 契约要结构化逐字数组，二期解析后再返回。
 - `supportQualities` 只按搜索结果能证实的 `h / sq / privilege.maxbr` 保守推断到 SQ，不虚标 Hi-Res / Master。
-- 未登录或版权受限时 `getSongLink` 返回 `null` 是合法结果，探针不伪断言一定有 URL。
+- `getSongLink` 成功返回 `SongLink`（`isTrial / trial / quality / expiresIn / url`）；未登录或版权受限时按契约 throw，不再返回 `null`。
+- 命令失败一律 throw：`ctx.sdk.errors` 提供 `BadRequest / RequireLoginError / RequireVIPError / NetworkError / UnavailableError`，`message` 直接作为用户提示文案；成功直接返回业务数据。
 - 登录、歌单导入、偏好设置与宿主安装按钮均为二期。
 
 ## 自定义页面

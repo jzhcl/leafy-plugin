@@ -60,14 +60,24 @@ check('invoke(searchSuggest)', Array.isArray(suggest.items), `items=${suggest.it
 const hot = await instance.invoke('hotSearch', {})
 check('invoke(hotSearch)', Array.isArray(hot.items) && hot.items.length > 0, `items=${hot.items?.length}`)
 
-// ⚠️ 入参按**宿主的真实 payload** 构造：主键在顶层 `pluginSongId`。
-// 早先这里传 `{ meta: { id } }`（插件自己的旧假设），结果探针全绿、真实播放链路全断。
-const lyric = await instance.invoke('getSongLyric', { pluginSongId: '167882', meta: {} })
+// 入参按真实宿主 payload：`{ song, quality }` / `{ song }`，主键在 song.pluginSongId。
+const lyric = await instance.invoke('getSongLyric', { song: { pluginSongId: '167882' } })
 check('invoke(getSongLyric)', typeof lyric.lyric === 'string' && lyric.lyric.includes('[00:'),
     `lyric=${lyric.lyric?.length}`)
+check('getSongLyric 无 success 字段', !('success' in lyric), `keys=${Object.keys(lyric).join(',')}`)
 
-const link = await instance.invoke('getSongLink', { pluginSongId: '167882', meta: {}, quality: 'Standard' })
-check('invoke(getSongLink)', link === null || typeof link === 'string', `url=${link ? '有' : 'null'}`)
+let link = null
+let linkError = null
+try {
+    link = await instance.invoke('getSongLink', { song: { pluginSongId: '167882' }, quality: 'Standard' })
+} catch (err) {
+    linkError = err
+}
+const linkOk = Boolean(link) && typeof link === 'object' && typeof link.url === 'string' && link.url.length > 0
+    && typeof link.isTrial === 'boolean' && typeof link.quality === 'string'
+check('invoke(getSongLink)',
+    linkOk || (linkError && typeof linkError.code === 'string'),
+    linkOk ? `quality=${link.quality} isTrial=${link.isTrial} url=有` : `throw code=${linkError?.code} message=${linkError?.message}`)
 
 await instance.dispose()
 check('dispose', instance.status === 'disposed', instance.status)
