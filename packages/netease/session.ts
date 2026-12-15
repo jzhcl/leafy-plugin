@@ -71,6 +71,24 @@ const formatTime = (ts: number): string => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** vip/info 响应里的到期时间字段；不同套餐嵌在不同子对象，逐个试，取不到返回 0 */
+export function extractVipExpire(body: any): number {
+    const d = body?.data ?? body ?? {}
+    const candidates = [
+        d.vipExpireTime, d.expireTime, d.endTime,
+        d.vipInfo?.vipExpireTime, d.vipInfo?.expireTime,
+        d.associator?.expireTime, d.musicPackage?.expireTime,
+        d.redplus?.expireTime, d.redPlus?.expireTime,
+        d.familyVip?.expireTime,
+    ]
+    for (const raw of candidates) {
+        const n = Number(raw ?? 0)
+        if (!Number.isFinite(n) || n <= 0) continue
+        return n < 1e11 ? n * 1000 : n // 秒时间戳补成毫秒
+    }
+    return 0
+}
+
 export class Session {
     private userStore: CachedValue<UserCache>
     private expiryStore: CachedValue<number>
@@ -80,6 +98,7 @@ export class Session {
     private pollDeadline = 0
     private refreshTimer: ReturnType<typeof setTimeout> | null = null
     private refreshDueAt = 0
+    private refreshing = false
     private startupReported = false
     private ctx: PluginContext
     private credentials: Credentials
@@ -165,22 +184,6 @@ export class Session {
         return ''
     }
 
-    /** vip/info 响应里的到期时间字段；版本间路径不一，逐个试，取不到返回 0 */
-    private extractVipExpire(body: any): number {
-        const d = body?.data ?? body ?? {}
-        const candidates = [
-            d.vipExpireTime, d.expireTime, d.endTime,
-            d.vipInfo?.vipExpireTime, d.vipInfo?.expireTime,
-            d.redplus?.expireTime, d.redPlus?.expireTime,
-        ]
-        for (const raw of candidates) {
-            const n = Number(raw ?? 0)
-            if (!Number.isFinite(n) || n <= 0) continue
-            return n < 1e11 ? n * 1000 : n // 秒时间戳补成毫秒
-        }
-        return 0
-    }
-
     private async fetchStatus(): Promise<AccountSnapshot> {
         if (!this.credentials.getMUSIC_U()) return { loggedIn: false }
         const res = await call('login_status', {})
@@ -195,7 +198,7 @@ export class Session {
             try {
                 const vipRes = await call('vip_info', { uid: profile.userId })
                 if (vipRes?.status === 200 && Number(vipRes.body?.code) === 200) {
-                    expireMs = this.extractVipExpire(vipRes.body)
+                    expireMs = extractVipExpire(vipRes.body)
                 }
             } catch { /* 拿不到就不显示 */ }
         }
@@ -237,6 +240,12 @@ export class Session {
     }
 
     private async refreshSession(): Promise<void> {
+        if (this.refreshing) return
+        this.refreshing = true
+        try { await this.runRefreshSession() } finally { this.refreshing = false }
+    }
+
+    private async runRefreshSession(): Promise<void> {
         if (!this.credentials.getMUSIC_U()) { this.stopRefreshTimer(); this.clearUserCache(); return }
         let res
         try {
