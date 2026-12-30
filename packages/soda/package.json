@@ -1,0 +1,20 @@
+{
+  "name": "@leafy-plugin/soda",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "汽水音乐音源：搜索、播放与逐字歌词，支持评论、推荐榜单，扫码登录后可导入个人歌单",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node dev/run.mjs",
+    "contract": "node dev/contract.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "qrcode-generator": "^2.0.4"
+  }
+}

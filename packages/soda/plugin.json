@@ -1,0 +1,30 @@
+{
+  "id": "soda-music",
+  "name": "汽水音乐",
+  "alias": "汽水",
+  "icon": "./icon.png",
+  "version": "0.1.0",
+  "description": "汽水音乐音源：搜索、播放与逐字歌词，支持评论、推荐榜单，扫码登录后可导入个人歌单",
+  "author": "leafy",
+  "main": "./src/index.ts",
+  "page": true,
+  "activationEvents": ["onStartup"],
+  "contributions": {
+    "commands": [
+      { "command": "search", "title": "搜索歌曲" },
+      { "command": "searchSuggest", "title": "搜索建议" },
+      { "command": "hotSearch", "title": "热门搜索" },
+      { "command": "getSongLink", "title": "获取播放链接" },
+      { "command": "getSongLyric", "title": "获取歌词" },
+      { "command": "getSongCommentCount", "title": "获取评论数" },
+      { "command": "getSongComments", "title": "获取评论" },
+      { "command": "getSongHotComments", "title": "获取精彩评论" },
+      { "command": "getRecommendDaily", "title": "每日推荐" },
+      { "command": "getRecommendPlaylists", "title": "推荐歌单" },
+      { "command": "getRecommendPlaylistDetail", "title": "推荐歌单详情" },
+      { "command": "getRecommendNewSongs", "title": "推荐新歌" },
+      { "command": "getTopLists", "title": "排行榜" },
+      { "command": "getTopListDetail", "title": "排行榜详情" }
+    ]
+  }
+}
