@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "netease-cloud-music",
+      "name": "网易云音乐",
+      "description": "基于 @neteasecloudmusicapienhanced/api 的网易云音源插件",
+      "home_url": "https://raw.githubusercontent.com/jzhcl/leafy-plugin/main/packages/netease",
+      "download_url": "https://codeload.github.com/jzhcl/leafy-plugin/zip/refs/heads/main"
+    },
+    {
+      "id": "qq-music",
+      "name": "QQ音乐",
+      "description": "QQ 音乐音源：搜索 / 歌词 / 取链 / 评论 / 推荐榜单 / 扫码登录 / 歌单导入",
+      "home_url": "https://raw.githubusercontent.com/jzhcl/leafy-plugin/main/packages/qq-music",
+      "download_url": "https://codeload.github.com/jzhcl/leafy-plugin/zip/refs/heads/main"
+    },
+    {
+      "id": "kugou-music",
+      "name": "酷狗音乐",
+      "description": "酷狗音乐音源：搜索 / 歌词 / 取链 / 评论 / 推荐榜单 / 扫码登录 / 歌单导入",
+      "home_url": "https://raw.githubusercontent.com/jzhcl/leafy-plugin/main/packages/kugou",
+      "download_url": "https://codeload.github.com/jzhcl/leafy-plugin/zip/refs/heads/main"
+    },
+    {
+      "id": "soda-music",
+      "name": "汽水音乐",
+      "description": "汽水音乐音源：搜索 / 歌词 / 取链（免费曲整曲+Vip试听）/ 评论 / 推荐榜单",
+      "home_url": "https://raw.githubusercontent.com/jzhcl/leafy-plugin/main/packages/soda",
+      "download_url": "https://codeload.github.com/jzhcl/leafy-plugin/zip/refs/heads/main"
+    },
+    {
+      "id": "musicdl-link",
+      "name": "musicdl 链接增强",
+      "description": "移植 musicdl 取链解析链：为 QQ 音乐 / 网易云音乐插件的 getSongLink 提供第三方直链增强",
+      "home_url": "https://raw.githubusercontent.com/jzhcl/leafy-plugin/main/packages/musicdl-link",
+      "download_url": "https://codeload.github.com/jzhcl/leafy-plugin/zip/refs/heads/main"
+    }
+  ]
+}
