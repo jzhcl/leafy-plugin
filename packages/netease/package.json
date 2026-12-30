@@ -1,0 +1,11 @@
+{
+  "name": "@leafy-plugin/netease-cloud-music",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "网易云音乐音源：搜索、播放与逐字歌词，支持翻译与罗马音、评论回复、推荐榜单及个人歌单导入",
+  "main": "./index.ts",
+  "dependencies": {
+    "@neteasecloudmusicapienhanced/api": "4.41.1"
+  }
+}
