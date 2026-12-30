@@ -1,0 +1,17 @@
+{
+  "name": "@leafy-plugin/kugou",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "酷狗音乐音源：搜索、播放与逐字歌词，支持扫码登录、评论回复、推荐榜单及个人歌单导入",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node dev/run.mjs",
+    "contract": "node dev/contract.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

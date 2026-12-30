@@ -1,0 +1,32 @@
+{
+  "id": "kugou-music",
+  "name": "酷狗音乐",
+  "alias": "酷狗",
+  "icon": "./icon.svg",
+  "version": "0.1.0",
+  "description": "酷狗音乐音源：搜索、播放与逐字歌词，支持扫码登录、评论回复、推荐榜单及个人歌单导入",
+  "author": "leafy",
+  "main": "./src/index.ts",
+  "page": true,
+  "activationEvents": ["onStartup"],
+  "contributions": {
+    "commands": [
+      { "command": "search", "title": "搜索歌曲" },
+      { "command": "searchSuggest", "title": "搜索建议" },
+      { "command": "hotSearch", "title": "热门搜索" },
+      { "command": "getSongLink", "title": "获取播放链接" },
+      { "command": "getSongLyric", "title": "获取歌词" },
+      { "command": "getSongCommentCount", "title": "获取评论数" },
+      { "command": "getSongComments", "title": "获取评论" },
+      { "command": "getSongHotComments", "title": "获取精彩评论" },
+      { "command": "getSongRecentHotComments", "title": "获取近期热评" },
+      { "command": "getSongCommentReplies", "title": "获取评论回复" },
+      { "command": "getRecommendDaily", "title": "每日推荐" },
+      { "command": "getRecommendPlaylists", "title": "推荐歌单" },
+      { "command": "getRecommendPlaylistDetail", "title": "推荐歌单详情" },
+      { "command": "getRecommendNewSongs", "title": "推荐新歌" },
+      { "command": "getTopLists", "title": "排行榜" },
+      { "command": "getTopListDetail", "title": "排行榜详情" }
+    ]
+  }
+}
