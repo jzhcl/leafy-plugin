@@ -1,0 +1,25 @@
+{
+  "id": "musicdl-link",
+  "name": "musicdl 链接增强",
+  "alias": "musicdl",
+  "version": "0.1.0",
+  "description": "播放直链增强：为 QQ 音乐与网易云音乐补充第三方可用播放链接，取链时自动择优，无需手动切换",
+  "author": "leafy",
+  "main": "./src/index.ts",
+  "activationEvents": ["onStartup"],
+  "contributions": {
+    "commands": [],
+    "providers": [
+      {
+        "targetPlugin": "qq-music",
+        "command": "getSongLink",
+        "title": "QQ 音乐取链增强（musicdl）"
+      },
+      {
+        "targetPlugin": "netease-cloud-music",
+        "command": "getSongLink",
+        "title": "网易云音乐取链增强（musicdl）"
+      }
+    ]
+  }
+}

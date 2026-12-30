@@ -1,0 +1,17 @@
+{
+  "name": "@leafy-plugin/musicdl-link",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "播放直链增强：为 QQ 音乐与网易云音乐补充第三方可用播放链接，取链时自动择优，无需手动切换",
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node dev/run.mjs",
+    "contract": "node dev/contract.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}
