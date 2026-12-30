@@ -3,7 +3,7 @@
   "name": "QQ音乐",
   "alias": "QQ",
   "icon": "./icon.svg",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "QQ 音乐音源：搜索、播放与逐字歌词，支持 QQ / 微信扫码登录、评论回复、推荐榜单及个人歌单导入",
   "author": "leafy",
   "main": "./src/index.ts",

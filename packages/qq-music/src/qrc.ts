@@ -44,6 +44,16 @@ export function stripKanaLines(text: string): string {
         .join('\n')
 }
 
+/**
+ * 剔除翻译里正文为 `//` 的占位行：源站用它标记「该行无翻译」（制作人员、衬词、无需翻译的歌词）
+ */
+export function stripNoTranslationLines(text: string): string {
+    return String(text ?? '')
+        .split('\n')
+        .filter((line) => line.replace(/\[[^\]]*]/g, '').trim() !== '//')
+        .join('\n')
+}
+
 function formatTimestamp(ms: number): string {
     const total = Math.max(Math.round(ms), 0)
     const minutes = Math.floor(total / 60000)

@@ -26,6 +26,11 @@ export async function run(credential) {
     assert(typeof word.word === 'string' && word.word.length > 0, '逐字 word 文本为空')
     assert(typeof word.start === 'number' && word.start >= 0, '逐字 word start 无效')
 
+    // 源站翻译用 `[时间戳]//` 标记「该行无翻译」，宿主会把它当译文贴到主歌词上
+    const placeholder = await commands.get('getSongLyric')({ song: { pluginSongId: '003tNvXs4Am97i' } })
+    assert(typeof placeholder.tlyric === 'string' && placeholder.tlyric.includes('我们慢慢来'), 'Fly Away 真实译文缺失')
+    assert(!placeholder.tlyric.includes('//'), 'tlyric 仍含 // 无翻译占位行')
+
     for (const badArgs of [{}, { song: {} }]) {
         let err = null
         try { await commands.get('getSongLyric')(badArgs) } catch (e) { err = e }

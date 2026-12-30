@@ -2,7 +2,7 @@ import { resolveRequest } from './modules/routes.ts'
 import { useStorage } from './utils/storage.ts'
 import { isLogin } from './utils/credential.ts'
 import { PLUGIN_ID, TRIAL_MS, toLyricSnippet, toSong, type QQPluginMeta, type QQSongRaw } from './mapper.ts'
-import { parseLyricPlain, stripKanaLines } from './qrc.ts'
+import { parseLyricPlain, stripKanaLines, stripNoTranslationLines } from './qrc.ts'
 import { Session } from './session.ts'
 import { registerSessionActions, registerPlaylistActions } from './settings-view.ts'
 import { PlaylistImporter } from './playlist-import.ts'
@@ -146,7 +146,7 @@ export async function setup(ctx: PluginContext): Promise<{ dispose(): void }> {
         if (lrcRes.status !== 200) throw new NetworkError('QQ 音乐歌词接口请求失败')
 
         const result: leafy.Plugin.SongLyric = { lyric: String(lrcRes.body?.lyric ?? '') }
-        const trans = stripKanaLines(String(lrcRes.body?.tlyric ?? '')).trim()
+        const trans = stripNoTranslationLines(stripKanaLines(String(lrcRes.body?.tlyric ?? ''))).trim()
         if (trans) result.tlyric = trans
         // 罗马音是 QRC XML（逐字），转成 LRC 文本再交给宿主；纯文本时原样给
         const romaRaw = String(lrcRes.body?.rlyric ?? '').trim()

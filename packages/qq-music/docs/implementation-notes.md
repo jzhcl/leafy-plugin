@@ -224,6 +224,7 @@ expired_at         = 2026-10-29 02:28:58   ← 只比签发晚 2 小时
 | 罗马音 | 必须显式传 `roma=1` | 不传服务端不返回；返回值是 **QRC XML（逐字）**，不是 LRC 文本 |
 | 逐字时间 | **绝对时间（毫秒）** | 实测 `[4410,4410]词(4410,882)`：首字 start === 行 start。按「行首+偏移」解析会让每行越往后偏得越多 |
 | 翻译里的 `[kana:]` | 要剔除 | 日语歌的注音注解行，按行渲染会多出一行乱码 |
+| 翻译里的 `[时间戳]//` | 要剔除 | 源站用 `//` 标记「该行无翻译」（制作人员、衬词、无需翻译的歌词），**不是空行**；空行是不带正文的时间标签。实测 Fly Away 35 行、Rolling in the Deep 6 行、Everybody Dies In Their Nightmares 5 行、Love Me Like You Do 2 行；宿主 `buildTranslationMapping` 会把 `//` 当译文贴到主歌词上 |
 | 用户歌单 | `PlaylistBaseRead/GetPlaylistByUin` | 返回 `v_playlist[]`：`tid / dirName / songNum / picUrl / bigpicUrl / opType`；`opType=5` 是「我喜欢」 |
 | 歌单曲目 | `DissInfo/CgiGetDiss` | **`disstid` 用 `tid`，不是 `dirId`**；用 `dirId` 会拿到空列表 |
 | 封面尺寸 | CDN 只认固定尺寸 | 实测 `T002R{s}x{s}`：68/90/120/150/300/500/800 可用，**50/60/80/100/200 全部 404** |
