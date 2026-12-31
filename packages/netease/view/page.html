@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网易云音乐</title>
+<link rel="stylesheet" href="./page.css">
+<script src="../sdk.js"></script>
+<script src="./icons.js"></script>
+<script src="./components.js"></script>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <span class="brand-logo"><img src="../icon.svg" alt="" aria-hidden="true"></span>
+        <h1>网易云音乐</h1>
+    </div>
+    <nav class="top-tabs" aria-label="主导航">
+        <button id="tab-playlists" class="on" type="button">歌单</button>
+        <button id="tab-records" type="button">导入记录</button>
+    </nav>
+    <div class="head-actions">
+        <div id="acct-guest"><button id="btn-login" class="btn primary sm" type="button"><span class="ico" data-icon="person-circle"></span>扫码登录</button></div>
+        <div id="acct-user" class="account-pill" hidden>
+            <img id="user-avatar" alt="">
+            <div class="acct-lines">
+                <div class="acct-top">
+                    <span id="user-name" class="nick"></span>
+                    <span id="user-vip" class="vip" hidden></span>
+                    <button id="btn-logout" class="btn link" type="button" aria-label="退出登录" title="退出登录"><span class="ico" data-icon="box-arrow-right"></span></button>
+                </div>
+                <span id="user-vip-expire" class="acct-expire" hidden></span>
+            </div>
+        </div>
+    </div>
+</header>
+
+<div id="error-bar" hidden role="alert">
+    <span class="ico" data-icon="exclamation-circle"></span>
+    <span id="error-text" class="grow"></span>
+    <button id="btn-dismiss-err" class="ui-icon-btn danger" type="button" aria-label="关闭错误提示" title="关闭"><span class="ico" data-icon="x"></span></button>
+</div>
+
+<main id="workspace">
+<section id="view-playlists" class="main-view">
+    <div class="cols">
+        <div class="left-pane">
+            <div class="sub-tabs" role="tablist">
+                <button id="sub-user" data-sub="user" class="btn sm on" type="button" role="tab">我的</button>
+                <button id="sub-discover" data-sub="discover" class="btn sm" type="button" role="tab">发现</button>
+            </div>
+            <div id="left-body">
+                <div id="sub-view-user" class="sub-pane scroll">
+                    <div id="user-login" class="centered" hidden>
+                        <div class="big">登录网易云，查看你的歌单</div>
+                        <div class="desc">「发现」与「已选择」无需登录即可使用。</div>
+                        <div class="qr-box" hidden id="qr-box">
+                            <img id="qr-img" alt="登录二维码">
+                            <span id="qr-phase" class="phase-pill">等待扫码</span>
+                            <button id="btn-cancel-login" class="btn sm" type="button">取消</button>
+                        </div>
+                        <button id="btn-login-main" class="btn primary" type="button"><span class="ico" data-icon="person-circle"></span>扫码登录</button>
+                        <div id="login-error" class="error"></div>
+                    </div>
+                    <div id="user-groups" hidden></div>
+                </div>
+                <div id="sub-view-discover" class="sub-pane" hidden>
+                    <div class="discover-fixed">
+                        <div class="discover-search">
+                            <input id="discover-query" type="search" placeholder="搜索歌单，或粘贴他人分享链接 / ID…" aria-label="搜索歌单或粘贴分享链接">
+                            <button id="btn-discover-search" class="btn primary sm" type="button"><span class="ico" data-icon="search"></span>识别</button>
+                        </div>
+                        <div id="discover-error" class="error"></div>
+                        <div id="hot-tags" class="hot-tags" aria-label="曲风标签"></div>
+                        <div class="preview-head"><span id="preview-label" class="dim"></span><span class="grow"></span></div>
+                    </div>
+                    <div id="preview-list" class="scroll"></div>
+                </div>
+            </div>
+        </div>
+        <div class="right-pane">
+            <div id="right-body" class="scroll">
+                <div id="detail-empty" class="centered">
+                    <div class="big">从左侧选择一个歌单</div>
+                    <div class="desc">勾选歌曲即加入「已选择」；切换歌单不丢已选歌曲。</div>
+                </div>
+                <div id="detail-content" hidden>
+                    <div class="pl-head">
+                        <span class="cover" id="pl-cover-wrap"><img id="pl-cover" alt=""></span>
+                        <div class="grow">
+                            <div id="pl-name" class="title"></div>
+                            <div id="pl-meta" class="meta"></div>
+                        </div>
+                        <button id="btn-import-playlist" class="btn primary sm" type="button" title="按当前歌单的名称、封面等信息在 leafy 中新建歌单并导入全部歌曲">添加到leafy</button>
+                    </div>
+                    <div id="sync-bar" class="sync-bar" hidden>
+                        <span id="sync-none" class="grow sync-new">
+                            <span>与</span>
+                            <span class="picker" id="bind-picker" style="width:180px">
+                                <span id="bind-thumb" class="picker-thumb" hidden></span>
+                                <input id="bind-input" class="picker-input" type="text" readonly placeholder="选择已有歌单" autocomplete="off" aria-label="选择同步目标歌单">
+                                <button id="bind-toggle" class="picker-toggle" type="button" aria-label="展开同步目标歌单" aria-controls="bind-menu" aria-expanded="false"><span class="ico" data-icon="chevron-down"></span></button>
+                                <div id="bind-menu" class="picker-menu" role="listbox" hidden></div>
+                            </span>
+                            <span>建立同步关系</span>
+                            <button id="btn-bind" class="btn primary sm" type="button" disabled><span class="ico" data-icon="arrow-repeat"></span>建立</button>
+                            <span class="dim sync-hint">仅补新增，不删除已导入歌曲</span>
+                        </span>
+                        <span id="sync-bound" class="grow sync-bound" hidden>
+                            已绑定与 <span class="bound-target"><span class="cover" id="sync-bound-cover"><img id="sync-bound-img" alt=""></span><b id="sync-bound-name"></b></span> 的同步关系
+                        </span>
+                        <button id="btn-sync-one" class="btn sm" type="button" hidden><span class="ico" data-icon="arrow-clockwise"></span>立即同步</button>
+                        <button id="btn-unbind" class="btn link danger" type="button" hidden>解绑</button>
+                    </div>
+                    <div class="track-tools">
+                        <span class="ico" data-icon="funnel"></span>
+                        <input id="track-search" type="search" placeholder="筛选歌名 / 歌手…" aria-label="筛选歌曲">
+                        <button id="btn-select-visible" class="btn sm" type="button">全选当前</button>
+                        <button id="btn-invert" class="btn sm" type="button">反选</button>
+                        <button id="btn-clear" class="btn sm" type="button">清空</button>
+                        <span id="selected-count" class="dim grow" style="text-align:right"></span>
+                    </div>
+                    <div id="track-rows" class="track-rows" role="group" aria-label="歌单歌曲"></div>
+                    <button id="btn-tracks-more" class="more-row" type="button" hidden>加载更多…</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <section id="tray" aria-label="已选择">
+        <div class="tray-head">
+            <span class="tray-title">已选择 <span id="tray-count" class="dim">0 首</span><span id="tray-sources" class="dim"></span><button id="btn-tray-expand" class="text-btn" type="button" aria-expanded="false" aria-controls="tray-expanded">详情</button></span>
+            <span class="grow"></span>
+            <span class="tray-import">
+                <span>导入到</span>
+                <span class="picker tray-picker" id="target-picker">
+                    <span id="target-thumb" class="picker-thumb" hidden></span>
+                    <input id="target-input" class="picker-input" type="text" role="combobox" aria-expanded="false"
+                        aria-autocomplete="list" aria-controls="target-menu" placeholder="选择或输入新歌单名"
+                        autocomplete="off" aria-label="导入目标歌单">
+                    <button id="target-toggle" class="picker-toggle" type="button" aria-label="展开导入目标歌单" aria-controls="target-menu" aria-expanded="false"><span class="ico" data-icon="chevron-down"></span></button>
+                    <div id="target-menu" class="picker-menu" role="listbox" hidden></div>
+                </span>
+                <button id="btn-import" class="btn primary sm" type="button" disabled>确定</button>
+            </span>
+            <button id="btn-tray-clear" class="btn sm danger" type="button" disabled><span class="ico" data-icon="trash"></span>清空</button>
+        </div>
+        <div id="tray-expanded">
+            <div id="tray-resizer" role="separator" aria-orientation="horizontal" aria-label="拖动调整详情面板高度" title="拖动调整高度"></div>
+            <div id="tray-detail" class="tray-detail scroll"></div>
+        </div>
+    </section>
+</section>
+
+<section id="view-records" class="main-view" hidden>
+    <div class="sub-tabs">
+        <button id="rec-tab-history" data-rec="history" class="btn sm on" type="button">导入记录</button>
+        <button id="rec-tab-bindings" data-rec="bindings" class="btn sm" type="button">同步绑定与记录</button>
+        <span class="grow"></span>
+        <button id="btn-clear-history" class="btn sm danger" type="button" hidden><span class="ico" data-icon="trash"></span>清除记录</button>
+        <button id="btn-sync-all" class="btn sm" type="button" hidden><span class="ico" data-icon="arrow-clockwise"></span>全部同步</button>
+    </div>
+    <div id="rec-body" class="scroll">
+        <div id="rec-history"><div id="history-rows"></div></div>
+        <div id="rec-bindings" hidden>
+            <div class="rec-title">单向增量同步 <span class="dim">· 单源歌单 → 固定目标，仅补新增、不删除已导入歌曲</span></div>
+            <div id="binding-rows"></div>
+        </div>
+    </div>
+</section>
+
+<div id="tray-progress" hidden>
+    <div class="progress-bar grow"><i id="progress-fill" style="width:0%"></i></div>
+    <span id="progress-text" class="dim"></span>
+    <button id="btn-import-cancel" class="btn sm danger" type="button">取消</button>
+</div>
+<div id="tray-result" hidden>
+    <b id="result-title"></b>
+    <span>成功 <b id="result-added">0</b> · 跳过 <b id="result-skipped">0</b> · 失败 <b id="result-failed">0</b></span>
+    <span id="result-target" class="dim"></span>
+    <span id="result-message" class="muted"></span>
+    <span class="grow"></span>
+    <button id="btn-result-retry" class="btn sm" type="button" hidden>重试失败项</button>
+    <button id="btn-result-close" class="btn link" type="button">关闭</button>
+    <ul id="result-reasons" class="reason-list" hidden></ul>
+</div>
+</main>
+
+<script src="./page.js"></script>
+</body>
+</html>
