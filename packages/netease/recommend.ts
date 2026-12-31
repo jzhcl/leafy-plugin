@@ -1,4 +1,5 @@
-
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { call, type NcmResponse } from './ncm.ts'
 import { toSong } from './mapper.ts'
 
@@ -6,8 +7,16 @@ const DAILY_PAGE_SIZE = 8
 const NEWS_SONGS_PAGE_SIZE = 8
 const CARD_PAGE_SIZE = 6
 const LIST_LIMIT = 100
-/** 快照缓存时长：翻页期间保持同一份数据；过期后重新拉取 */
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000
+const TOP_PREVIEW_COUNT = 3
+
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000
+const CACHE_VERSION = 1
+const CACHE_FILE = 'recommend-cache.json'
+const DAILY_HOUR_MS = 6 * 60 * 60 * 1000
+const TZ_OFFSET_MS = 8 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+
+type Fetch = (moduleName: string, query?: Record<string, unknown>) => Promise<NcmResponse>
 
 interface PagingArgs {
     page?: number
@@ -22,35 +31,186 @@ interface TopListDetailArgs {
     topList?: leafy.Plugin.TopListSummary
 }
 
+interface CacheEntry {
+    at: number
+    expireAt: number
+    value: unknown
+    parentKey?: string
+    parentAt?: number
+}
+
+let cacheFile = ''
+let entries = new Map<string, CacheEntry>()
+let loaded = false
+let dirty = false
+let flushQueued = false
+let generation = 0
+let logger: PluginLogger | undefined
+const inflight = new Map<string, Promise<unknown>>()
+const log = (level: 'info' | 'warn' | 'debug', text: string): void => logger?.[level](text)
+const minutesLeft = (ms: number): number => Math.max(0, Math.round(ms / 60000))
+
+/** 每日推荐按北京时间 06:00 换当日快照，切点取写入时刻之后的第一个 06:00 */
+function dailyExpireAt(at: number): number {
+    const local = at + TZ_OFFSET_MS
+    const target = Math.floor(local / DAY_MS) * DAY_MS + DAILY_HOUR_MS
+    return (target > local ? target : target + DAY_MS) - TZ_OFFSET_MS
+}
+
+function loadCacheFile(): void {
+    if (loaded) return
+    loaded = true
+    if (!cacheFile) return
+    try {
+        const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'))
+        if (parsed?.version !== CACHE_VERSION || !parsed.entries || typeof parsed.entries !== 'object') return
+        for (const [key, raw] of Object.entries(parsed.entries)) {
+            if (raw && typeof raw === 'object' &&
+                typeof (raw as CacheEntry).at === 'number' &&
+                typeof (raw as CacheEntry).expireAt === 'number') {
+                entries.set(key, raw as CacheEntry)
+            }
+        }
+    } catch {
+    }
+}
+
+function flushCache(): void {
+    if (!dirty || !cacheFile) return
+    dirty = false
+    try {
+        mkdirSync(join(cacheFile, '..'), { recursive: true })
+        const tmp = `${cacheFile}.${process.pid}.tmp`
+        writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, entries: Object.fromEntries(entries) }) + '\n', 'utf8')
+        renameSync(tmp, cacheFile)
+    } catch (err) {
+        log('warn', `推荐缓存写盘失败：${String((err as Error)?.message ?? err)}`)
+    }
+}
+
+function schedulePersist(): void {
+    dirty = true
+    if (flushQueued) return
+    flushQueued = true
+    queueMicrotask(() => {
+        flushQueued = false
+        flushCache()
+    })
+}
+
+/** 清掉全部推荐缓存（含详情），供登录态变化时调用 */
+export function clearRecommendCache(): void {
+    const removed = entries.size
+    generation++
+    loaded = true
+    entries.clear()
+    inflight.clear()
+    dirty = false
+    if (cacheFile) {
+        try { rmSync(cacheFile, { force: true }) } catch {}
+    }
+    log('info', `推荐缓存已清除（${removed} 项）`)
+}
+
+function isFresh(entry: CacheEntry, now: number): boolean {
+    return now < entry.expireAt
+}
+
+async function cached<T>(
+    key: string,
+    expireAtOf: (at: number) => number,
+    load: () => Promise<T>,
+): Promise<T> {
+    loadCacheFile()
+    const gen = generation
+    const now = Date.now()
+    const hit = entries.get(key)
+    if (hit && isFresh(hit, now)) {
+        log('debug', `推荐缓存命中 ${key}（剩余 ${minutesLeft(hit.expireAt - now)} 分钟）`)
+        return hit.value as T
+    }
+    const pending = inflight.get(key)
+    if (pending) return pending as Promise<T>
+
+    const task = load().then(
+        (value) => {
+            if (gen === generation) {
+                const at = Date.now()
+                const expireAt = expireAtOf(at)
+                entries.set(key, { at, expireAt, value })
+                schedulePersist()
+                log('debug', `推荐缓存回源 ${key}（有效 ${minutesLeft(expireAt - at)} 分钟）`)
+            }
+            return value
+        },
+        (err: unknown) => {
+            if (gen === generation) {
+                entries.delete(key)
+                schedulePersist()
+            }
+            throw err
+        },
+    ).finally(() => {
+        if (inflight.get(key) === task) inflight.delete(key)
+    })
+    inflight.set(key, task)
+    return task as Promise<T>
+}
+
+/** 详情缓存以父级摘要列表的有效期为寿命：父级刷新或过期时自动失效 */
+async function cachedDetail<T>(
+    key: string,
+    parentKey: string,
+    load: () => Promise<T>,
+): Promise<T> {
+    loadCacheFile()
+    const gen = generation
+    const now = Date.now()
+    const hit = entries.get(key)
+    const parent = entries.get(parentKey)
+    if (hit && parent && hit.parentAt === parent.at && isFresh(parent, now)) {
+        log('debug', `详情缓存命中 ${key}（父级 ${parentKey} 未过期）`)
+        return hit.value as T
+    }
+    const pending = inflight.get(key)
+    if (pending) return pending as Promise<T>
+
+    const task = load().then(
+        (value) => {
+            const curParent = entries.get(parentKey)
+            if (gen === generation && curParent && isFresh(curParent, Date.now())) {
+                entries.set(key, {
+                    at: Date.now(),
+                    expireAt: curParent.expireAt,
+                    value,
+                    parentKey,
+                    parentAt: curParent.at,
+                })
+                schedulePersist()
+                log('debug', `详情缓存回源 ${key}（随 ${parentKey} 到期）`)
+            }
+            return value
+        },
+        (err: unknown) => {
+            if (gen === generation) {
+                entries.delete(key)
+                schedulePersist()
+            }
+            throw err
+        },
+    ).finally(() => {
+        if (inflight.get(key) === task) inflight.delete(key)
+    })
+    inflight.set(key, task)
+    return task as Promise<T>
+}
+
 const ok = (res: NcmResponse | undefined): boolean =>
     res?.status === 200 && Number(res?.body?.code) === 200
 
 /** 封面统一升 https，避免混合内容拦截；空值返回 undefined（调用方据此省略字段） */
 const toHttps = (url: unknown): string | undefined =>
     typeof url === 'string' && url ? url.replace(/^http:\/\//, 'https://') : undefined
-
-
-interface SnapshotEntry {
-    at: number
-    value: Promise<unknown>
-}
-
-const snapshots = new Map<string, SnapshotEntry>()
-
-/**
- * 取近期快照。并发请求共用同一个 Promise；失败时立刻清掉，下一次重新拉取。
- * 只在插件进程内有效，不落盘。
- */
-function cachedSnapshot<T>(key: string, load: () => Promise<T>): Promise<T> {
-    const hit = snapshots.get(key)
-    if (hit && Date.now() - hit.at < SNAPSHOT_TTL_MS) return hit.value as Promise<T>
-    const value = load()
-    snapshots.set(key, { at: Date.now(), value })
-    void value.catch(() => {
-        if (snapshots.get(key)?.value === value) snapshots.delete(key)
-    })
-    return value
-}
 
 function resolvePaging(
     page: unknown,
@@ -72,7 +232,6 @@ function slicePage<T>(all: T[], page: number, pageSize: number): leafy.Plugin.Pa
     return { items, isEnd: start + items.length >= all.length }
 }
 
-
 function toRecommendSong(song: leafy.Plugin.Song): leafy.Plugin.RecommendSongItem {
     return { ...song, meta: song.meta ?? {} }
 }
@@ -84,35 +243,22 @@ function mapTracks(rawTracks: unknown): leafy.Plugin.Song[] {
         .map((t: any) => toSong(t))
 }
 
-const TOP_PREVIEW_COUNT = 3
-
-interface TopPreviewEntry {
-    at: number
-    value: Promise<leafy.Plugin.TopListSongPreview[]>
-}
-
-const topPreviewCache = new Map<string, TopPreviewEntry>()
-
-/** 取榜单前几名歌曲预览（5 分钟缓存；失败时清掉缓存项便于下次重试） */
+/** 取榜单前几名歌曲预览（与排行榜列表共用 6 小时缓存） */
 function cachedTopPreview(
     id: string,
+    fetchFn: Fetch,
     errors: PluginErrors,
 ): Promise<leafy.Plugin.TopListSongPreview[]> {
-    const hit = topPreviewCache.get(id)
-    if (hit && Date.now() - hit.at < SNAPSHOT_TTL_MS) return hit.value
-    const value = loadTopPreview(id, errors)
-    topPreviewCache.set(id, { at: Date.now(), value })
-    void value.catch(() => {
-        if (topPreviewCache.get(id)?.value === value) topPreviewCache.delete(id)
-    })
-    return value
+    const key = `topPreview:${id}`
+    return cached(key, (at) => at + CACHE_TTL_MS, () => loadTopPreview(id, fetchFn, errors))
 }
 
 async function loadTopPreview(
     id: string,
+    fetchFn: Fetch,
     errors: PluginErrors,
 ): Promise<leafy.Plugin.TopListSongPreview[]> {
-    const res = await call('top_list', { id })
+    const res = await fetchFn('top_list', { id })
     if (!ok(res)) throw new errors.NetworkError('网易云排行榜曲目接口请求失败')
     const tracks = Array.isArray(res.body?.playlist?.tracks) ? res.body.playlist.tracks : []
     return tracks
@@ -165,10 +311,9 @@ function legacySongToRaw(song: any, fallbackPic?: unknown): any {
     }
 }
 
-
-async function loadDaily(errors: PluginErrors): Promise<leafy.Plugin.RecommendSongItem[]> {
-    return cachedSnapshot('netease:daily', async () => {
-        const res = await call('recommend_songs', {})
+async function loadDaily(fetchFn: Fetch, errors: PluginErrors): Promise<leafy.Plugin.RecommendSongItem[]> {
+    return cached('daily', dailyExpireAt, async () => {
+        const res = await fetchFn('recommend_songs', {})
         if (!ok(res)) throw new errors.NetworkError('网易云每日推荐接口请求失败')
         const data = res.body?.data ?? {}
         const rawSongs: any[] = Array.isArray(data.dailySongs) ? data.dailySongs : []
@@ -192,9 +337,9 @@ async function loadDaily(errors: PluginErrors): Promise<leafy.Plugin.RecommendSo
     })
 }
 
-async function loadRecommendPlaylists(errors: PluginErrors): Promise<leafy.Plugin.RecommendPlaylistSummary[]> {
-    return cachedSnapshot('netease:playlists', async () => {
-        const res = await call('personalized', { limit: LIST_LIMIT })
+async function loadRecommendPlaylists(fetchFn: Fetch, errors: PluginErrors): Promise<leafy.Plugin.RecommendPlaylistSummary[]> {
+    return cached('playlists', (at) => at + CACHE_TTL_MS, async () => {
+        const res = await fetchFn('personalized', { limit: LIST_LIMIT })
         if (!ok(res)) throw new errors.NetworkError('网易云推荐歌单接口请求失败')
         const raw: any[] = Array.isArray(res.body?.result) ? res.body.result : []
         return raw
@@ -215,9 +360,9 @@ async function loadRecommendPlaylists(errors: PluginErrors): Promise<leafy.Plugi
     })
 }
 
-async function loadRecommendNewSongs(errors: PluginErrors): Promise<leafy.Plugin.RecommendSongItem[]> {
-    return cachedSnapshot('netease:newsongs', async () => {
-        const res = await call('personalized_newsong', { limit: LIST_LIMIT })
+async function loadRecommendNewSongs(fetchFn: Fetch, errors: PluginErrors): Promise<leafy.Plugin.RecommendSongItem[]> {
+    return cached('newsongs', (at) => at + CACHE_TTL_MS, async () => {
+        const res = await fetchFn('personalized_newsong', { limit: LIST_LIMIT })
         if (!ok(res)) throw new errors.NetworkError('网易云推荐新歌接口请求失败')
         const raw: any[] = Array.isArray(res.body?.result) ? res.body.result : []
         return raw
@@ -226,9 +371,9 @@ async function loadRecommendNewSongs(errors: PluginErrors): Promise<leafy.Plugin
     })
 }
 
-async function loadTopLists(errors: PluginErrors): Promise<leafy.Plugin.TopListSummary[]> {
-    return cachedSnapshot('netease:toplists', async () => {
-        const res = await call('toplist', {})
+async function loadTopLists(fetchFn: Fetch, errors: PluginErrors): Promise<leafy.Plugin.TopListSummary[]> {
+    return cached('toplists', (at) => at + CACHE_TTL_MS, async () => {
+        const res = await fetchFn('toplist', {})
         if (!ok(res)) throw new errors.NetworkError('网易云排行榜接口请求失败')
         const raw: any[] = Array.isArray(res.body?.list) ? res.body.list : []
         return raw
@@ -251,108 +396,118 @@ async function loadTopLists(errors: PluginErrors): Promise<leafy.Plugin.TopListS
     })
 }
 
-
 async function fetchPlaylistDetail(
     input: leafy.Plugin.RecommendPlaylistSummary | undefined,
+    fetchFn: Fetch,
     errors: PluginErrors,
 ): Promise<leafy.Plugin.RecommendPlaylistDetail> {
     const id = typeof input?.pluginPlaylistId === 'string' ? input.pluginPlaylistId.trim() : ''
     if (!id) throw new errors.BadRequest('缺少歌单标识')
 
-    const res = await call('playlist_detail', { id })
-    if (!ok(res)) throw new errors.NetworkError('网易云歌单详情接口请求失败')
-    const p = res.body?.playlist
-    if (!p || typeof p !== 'object') throw new errors.UnavailableError('该歌单不存在或已下架')
+    return cachedDetail(`playlistDetail:${id}`, 'playlists', async () => {
+        const res = await fetchFn('playlist_detail', { id })
+        if (!ok(res)) throw new errors.NetworkError('网易云歌单详情接口请求失败')
+        const p = res.body?.playlist
+        if (!p || typeof p !== 'object') throw new errors.UnavailableError('该歌单不存在或已下架')
 
-    const creator = p.creator && typeof p.creator === 'object' ? p.creator : {}
-    const detail: leafy.Plugin.RecommendPlaylistDetail = {
-        pluginPlaylistId: String(p.id ?? id),
-        name: String(p.name ?? input?.name ?? ''),
-        songs: mapTracks(p.tracks),
-    }
+        const creator = p.creator && typeof p.creator === 'object' ? p.creator : {}
+        const detail: leafy.Plugin.RecommendPlaylistDetail = {
+            pluginPlaylistId: String(p.id ?? id),
+            name: String(p.name ?? input?.name ?? ''),
+            songs: mapTracks(p.tracks),
+        }
 
-    const pic = toHttps(p.coverImgUrl)
-    if (pic) detail.pic = pic
-    if (typeof p.description === 'string' && p.description) detail.description = p.description
-    if (typeof creator.nickname === 'string' && creator.nickname) detail.creator = creator.nickname
-    const avatar = toHttps(creator.avatarUrl)
-    if (avatar) detail.creatorAvatar = avatar
-    const trackCount = Number(p.trackCount ?? 0)
-    if (trackCount > 0) detail.trackCount = trackCount
-    const playCount = Number(p.playCount ?? 0)
-    if (playCount > 0) detail.playCount = playCount
-    const tags = Array.isArray(p.tags)
-        ? p.tags.filter((t: any) => typeof t === 'string' && t)
-        : []
-    if (tags.length) detail.tags = tags
-    return detail
+        const pic = toHttps(p.coverImgUrl)
+        if (pic) detail.pic = pic
+        if (typeof p.description === 'string' && p.description) detail.description = p.description
+        if (typeof creator.nickname === 'string' && creator.nickname) detail.creator = creator.nickname
+        const avatar = toHttps(creator.avatarUrl)
+        if (avatar) detail.creatorAvatar = avatar
+        const trackCount = Number(p.trackCount ?? 0)
+        if (trackCount > 0) detail.trackCount = trackCount
+        const playCount = Number(p.playCount ?? 0)
+        if (playCount > 0) detail.playCount = playCount
+        const tags = Array.isArray(p.tags)
+            ? p.tags.filter((t: any) => typeof t === 'string' && t)
+            : []
+        if (tags.length) detail.tags = tags
+        return detail
+    })
 }
 
 async function fetchTopListDetail(
     input: leafy.Plugin.TopListSummary | undefined,
+    fetchFn: Fetch,
     errors: PluginErrors,
 ): Promise<leafy.Plugin.TopListDetail> {
     const id = typeof input?.pluginTopListId === 'string' ? input.pluginTopListId.trim() : ''
     if (!id) throw new errors.BadRequest('缺少榜单标识')
 
-    const res = await call('top_list', { id })
-    if (!ok(res)) throw new errors.NetworkError('网易云排行榜详情接口请求失败')
-    const p = res.body?.playlist
-    if (!p || typeof p !== 'object') throw new errors.UnavailableError('该榜单不存在或已下架')
+    return cachedDetail(`topListDetail:${id}`, 'toplists', async () => {
+        const res = await fetchFn('top_list', { id })
+        if (!ok(res)) throw new errors.NetworkError('网易云排行榜详情接口请求失败')
+        const p = res.body?.playlist
+        if (!p || typeof p !== 'object') throw new errors.UnavailableError('该榜单不存在或已下架')
 
-    const detail: leafy.Plugin.TopListDetail = {
-        pluginTopListId: String(p.id ?? id),
-        name: String(p.name ?? input?.name ?? ''),
-        songs: mapTracks(p.tracks),
-    }
+        const detail: leafy.Plugin.TopListDetail = {
+            pluginTopListId: String(p.id ?? id),
+            name: String(p.name ?? input?.name ?? ''),
+            songs: mapTracks(p.tracks),
+        }
 
-    const pic = toHttps(p.coverImgUrl)
-    if (pic) detail.pic = pic
-    if (typeof p.description === 'string' && p.description) detail.description = p.description
-    const frequency =
-        typeof p.updateFrequency === 'string' && p.updateFrequency
-            ? p.updateFrequency
-            : input?.updateFrequency
-    if (typeof frequency === 'string' && frequency) detail.updateFrequency = frequency
-    if (typeof input?.group === 'string' && input.group) detail.group = input.group
-    const trackCount = Number(p.trackCount ?? 0)
-    if (trackCount > 0) detail.trackCount = trackCount
-    return detail
+        const pic = toHttps(p.coverImgUrl)
+        if (pic) detail.pic = pic
+        if (typeof p.description === 'string' && p.description) detail.description = p.description
+        const frequency =
+            typeof p.updateFrequency === 'string' && p.updateFrequency
+                ? p.updateFrequency
+                : input?.updateFrequency
+        if (typeof frequency === 'string' && frequency) detail.updateFrequency = frequency
+        if (typeof input?.group === 'string' && input.group) detail.group = input.group
+        const trackCount = Number(p.trackCount ?? 0)
+        if (trackCount > 0) detail.trackCount = trackCount
+        return detail
+    })
 }
 
-
-export function registerRecommendCommands(ctx: PluginContext): void {
+export function registerRecommendCommands(ctx: PluginContext, fetchFn: Fetch = call): void {
     const errors = ctx.sdk.errors
+    logger = ctx.logger
+    generation++
+    inflight.clear()
+    cacheFile = join(ctx.dataDirPath, CACHE_FILE)
+    loaded = false
+    entries = new Map()
 
     ctx.registerCommand('getRecommendDaily', async ({ page, pageSize }: PagingArgs = {}) => {
         const paging = resolvePaging(page, pageSize, DAILY_PAGE_SIZE, errors)
-        return slicePage(await loadDaily(errors), paging.page, paging.pageSize)
+        return slicePage(await loadDaily(fetchFn, errors), paging.page, paging.pageSize)
     })
 
     ctx.registerCommand('getRecommendPlaylists', async ({ page, pageSize }: PagingArgs = {}) => {
         const paging = resolvePaging(page, pageSize, CARD_PAGE_SIZE, errors)
-        return slicePage(await loadRecommendPlaylists(errors), paging.page, paging.pageSize)
+        return slicePage(await loadRecommendPlaylists(fetchFn, errors), paging.page, paging.pageSize)
     })
 
     ctx.registerCommand(
         'getRecommendPlaylistDetail',
-        async ({ playlist }: PlaylistDetailArgs = {}) => fetchPlaylistDetail(playlist, errors),
+        async ({ playlist }: PlaylistDetailArgs = {}) => fetchPlaylistDetail(playlist, fetchFn, errors),
     )
 
     ctx.registerCommand('getRecommendNewSongs', async ({ page, pageSize }: PagingArgs = {}) => {
         const paging = resolvePaging(page, pageSize, NEWS_SONGS_PAGE_SIZE, errors)
-        return slicePage(await loadRecommendNewSongs(errors), paging.page, paging.pageSize)
+        return slicePage(await loadRecommendNewSongs(fetchFn, errors), paging.page, paging.pageSize)
     })
 
     ctx.registerCommand('getTopLists', async ({ page, pageSize }: PagingArgs = {}) => {
         const paging = resolvePaging(page, pageSize, CARD_PAGE_SIZE, errors)
-        const result = slicePage(await loadTopLists(errors), paging.page, paging.pageSize)
+        const result = slicePage(await loadTopLists(fetchFn, errors), paging.page, paging.pageSize)
         // 榜单前几名歌曲预览只对当前页按需补齐（toplist 接口本身不带 tracks）；
         // 预览只是卡片封面拼贴的增强，单张失败时省略字段、退回榜单自带封面。
         await Promise.all(
             result.items.map(async (item) => {
                 try {
-                    const topSongs = await cachedTopPreview(item.pluginTopListId, errors)
+                    const topSongs = await cachedTopPreview(item.pluginTopListId, fetchFn, errors)
                     if (topSongs.length) item.topSongs = topSongs
                 } catch {
                 }
@@ -363,6 +518,6 @@ export function registerRecommendCommands(ctx: PluginContext): void {
 
     ctx.registerCommand(
         'getTopListDetail',
-        async ({ topList }: TopListDetailArgs = {}) => fetchTopListDetail(topList, errors),
+        async ({ topList }: TopListDetailArgs = {}) => fetchTopListDetail(topList, fetchFn, errors),
     )
 }

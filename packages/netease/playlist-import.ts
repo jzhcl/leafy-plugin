@@ -102,7 +102,11 @@ export class PlaylistImporter {
     scheduleAutoSync(): () => void {
         if (this.autoSyncTimer) return () => {}
         const last = this.lastGlobalSyncAt()
-        if (last != null && Date.now() - last < AUTO_SYNC_COOLDOWN_MS) return () => {}
+        if (last != null && Date.now() - last < AUTO_SYNC_COOLDOWN_MS) {
+            this.ctx.logger.debug(`自动同步处于 ${AUTO_SYNC_COOLDOWN_MS / 3600000} 小时冷却期，本次不安排`)
+            return () => {}
+        }
+        this.ctx.logger.info(`已安排自动同步（${AUTO_SYNC_DELAY_MS}ms 后执行）`)
         const timer = setTimeout(() => {
             this.autoSyncTimer = null
             void this.autoSync().catch((err) => this.ctx.logger.warn('自动同步失败', err))
@@ -110,14 +114,21 @@ export class PlaylistImporter {
         this.autoSyncTimer = timer
         return () => {
             clearTimeout(timer)
-            if (this.autoSyncTimer === timer) this.autoSyncTimer = null
+            if (this.autoSyncTimer === timer) {
+                this.autoSyncTimer = null
+                this.ctx.logger.debug('自动同步定时器已取消')
+            }
         }
     }
 
     private async autoSync(): Promise<void> {
-        if (!this.readBindings().length) return
+        if (!this.readBindings().length) {
+            this.ctx.logger.debug('自动同步：无同步绑定，跳过')
+            return
+        }
         try {
             await this.syncAll()
+            this.ctx.logger.info('自动同步完成')
         } finally {
             this.touchGlobalSyncAt()
         }
@@ -219,11 +230,13 @@ export class PlaylistImporter {
             list.push({ sourceId, sourceName, targetPlaylistId, targetName, seen: [] })
         }
         this.saveBindings(list)
+        this.ctx.logger.info(`已绑定同步关系：${sourceName || sourceId} → ${targetName || targetPlaylistId}`)
         return this.getBindings()
     }
 
     unbindSync(sourceId: string): PublicBinding[] {
         this.saveBindings(this.readBindings().filter((b) => b.sourceId !== sourceId))
+        this.ctx.logger.info(`已解除同步绑定：${sourceId}`)
         return this.getBindings()
     }
 
@@ -301,6 +314,7 @@ export class PlaylistImporter {
         const candidates = deduped.filter((s) => !existing.has(String(s.pluginSongId)))
         const skipped = dupSkipped + (deduped.length - candidates.length)
         const total = deduped.length
+        this.ctx.logger.debug(`导入去重：输入 ${songs.length} 首，重复 ${dupSkipped} 首，目标存量跳过 ${deduped.length - candidates.length} 首`)
         let done = skipped
         let added = 0
         let failed = 0
@@ -312,6 +326,9 @@ export class PlaylistImporter {
         const base = { mode, playlistId, playlistName, skipped }
 
         const finish = (result: ImportProgress): ImportProgress => {
+            const line = `${mode} 结束(${result.phase})：新增 ${result.added}，跳过 ${result.skipped}，失败 ${result.failed}，目标 ${playlistName}`
+            if (result.phase === 'error') this.ctx.logger.warn(line)
+            else this.ctx.logger.info(line)
             opts.onFinish?.(result)
             this.push(result)
             return result
@@ -338,6 +355,7 @@ export class PlaylistImporter {
                 if (!created.success || !created.value) throw new Error('创建歌单失败')
                 playlistId = created.value
                 base.playlistId = playlistId
+                this.ctx.logger.info(`已创建目标歌单：${playlistName} (${playlistId})`)
             }
 
             if (!candidates.length) {
@@ -459,9 +477,11 @@ export class PlaylistImporter {
         await this.runTask(async () => {
             try {
                 const id = info.id, name = info.name || '网易云歌单'
+                this.ctx.logger.info(`整单导入开始：${name} (${id})`)
                 this.push({ phase: 'running', mode: 'import', stage: 'fetch', done: 0, total: 0, added: 0, failed: 0, skipped: 0 })
                 const songs = await this.fetchAllTracks(id)
                 if (songs.length === 0) throw new Error('该歌单没有可导入的歌曲')
+                this.ctx.logger.info(`整单导入：已拉取 ${songs.length} 首曲目`)
                 const meta: Record<string, unknown> = {}
                 if (info.creator) meta.creator = info.creator
                 if (info.tags?.length) meta.tags = info.tags
@@ -479,6 +499,8 @@ export class PlaylistImporter {
             } catch (err) {
                 const msg = (err as Error)?.message === '__cancelled__' ? '已取消（正在拉取歌曲）' : String((err as Error)?.message ?? err)
                 const phase = (err as Error)?.message === '__cancelled__' ? 'cancelled' : 'error'
+                if (phase === 'error') this.ctx.logger.warn(`整单导入失败：${msg}`)
+                else this.ctx.logger.info(`整单导入${msg}`)
                 this.push({ phase, mode: 'import', stage: 'fetch', done: 0, total: 0, added: 0, failed: 0, skipped: 0, message: msg })
             }
         })
@@ -498,12 +520,15 @@ export class PlaylistImporter {
                     songs = all.filter((s) => wanted.has(String(s.pluginSongId)))
                 }
                 if (!songs.length) throw new Error('该记录没有可重试的歌曲')
+                this.ctx.logger.info(`重试导入：${songs.length} 首 → ${entry.targetName || entry.targetId}`)
                 await this.runImport(songs, { playlistId: entry.targetId }, {
                     mode: 'retry', sourceId: entry.sourceId, sourceName: entry.sourceName,
                     sources: entry.sources,
                 })
             } catch (err) {
-                this.push({ phase: 'error', mode: 'retry', done: 0, total: 0, added: 0, failed: 0, skipped: 0, message: String((err as Error)?.message ?? err) })
+                const msg = String((err as Error)?.message ?? err)
+                this.ctx.logger.warn(`重试导入失败：${msg}`)
+                this.push({ phase: 'error', mode: 'retry', done: 0, total: 0, added: 0, failed: 0, skipped: 0, message: msg })
             }
         })
     }
@@ -514,11 +539,15 @@ export class PlaylistImporter {
                 const bindings = this.readBindings()
                 const binding = bindings.find((b) => b.sourceId === sourceId)
                 if (!binding) throw new Error('未找到同步绑定')
+                this.ctx.logger.info(`同步开始：${binding.sourceName || sourceId} → ${binding.targetName || binding.targetPlaylistId}`)
                 const base = { mode: 'sync' as const, playlistId: binding.targetPlaylistId, playlistName: binding.targetName }
                 this.push({ ...base, phase: 'running', stage: 'fetch', done: 0, total: 0, added: 0, failed: 0, skipped: 0 })
 
                 const targetSongs = await this.ctx.sdk.getPlaylistSongs(binding.targetPlaylistId)
-                if (!targetSongs.success) throw new Error('目标歌单不存在，已放弃同步')
+                if (!targetSongs.success) {
+                    this.ctx.logger.warn(`目标歌单不存在，已放弃同步：${binding.targetPlaylistId}`)
+                    throw new Error('目标歌单不存在，已放弃同步')
+                }
                 const existing = new Set(targetSongs.value.map((s) => String(s.pluginSongId)).filter(Boolean))
                 const all = await this.fetchAllTracks(sourceId)
                 const fresh = all.filter((s) => s && s.pluginSongId && !existing.has(String(s.pluginSongId)))
@@ -530,6 +559,7 @@ export class PlaylistImporter {
                     binding.lastResult = { at: Date.now(), added: 0, failed: 0, skipped: all.length }
                     this.touchGlobalSyncAt()
                     this.saveBindings(bindings)
+                    this.ctx.logger.info(`同步完成：无新歌，跳过 ${all.length} 首`)
                     this.push({
                         ...base, phase: 'done', stage: 'import', done: all.length, total: all.length,
                         added: 0, failed: 0, skipped: all.length,
@@ -560,6 +590,7 @@ export class PlaylistImporter {
                 })
             } catch (err) {
                 const msg = (err as Error)?.message === '__cancelled__' ? '已取消（正在拉取歌曲）' : String((err as Error)?.message ?? err)
+                this.ctx.logger.warn(`同步失败(${sourceId})：${msg}`)
                 this.push({ phase: 'error', mode: 'sync', done: 0, total: 0, added: 0, failed: 0, skipped: 0, message: msg })
             }
         })
@@ -568,6 +599,7 @@ export class PlaylistImporter {
     async syncAll(): Promise<void> {
         const bindings = this.readBindings()
         if (!bindings.length) throw new Error('还没有同步绑定')
+        this.ctx.logger.info(`开始同步全部 ${bindings.length} 个绑定`)
         for (const b of bindings) {
             await this.syncBinding(b.sourceId)
         }

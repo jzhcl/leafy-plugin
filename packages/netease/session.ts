@@ -85,10 +85,12 @@ export class Session {
     private startupReported = false
     private ctx: PluginContext
     private credentials: Credentials
+    private onAuthChange?: () => void
 
-    constructor(ctx: PluginContext, credentials: Credentials) {
+    constructor(ctx: PluginContext, credentials: Credentials, onAuthChange?: () => void) {
         this.ctx = ctx
         this.credentials = credentials
+        this.onAuthChange = onAuthChange
         this.userStore = createCachedValue<UserCache>(ctx.storage, USER_CACHE_KEY)
         this.expiryStore = createCachedValue<number>(ctx.storage, SESSION_EXPIRY_KEY)
     }
@@ -200,8 +202,10 @@ export class Session {
         this.clearUserCache()
         this.expiryStore.clear()
         this.stopRefreshTimer()
+        this.onAuthChange?.()
         this.notifyLogin({ phase: 'idle' })
         this.notifyAccount({ loggedIn: false })
+        this.ctx.logger.warn('登录已失效，已清除推荐缓存')
         this.ctx.message.warn('网易云音乐登录已失效，请重新扫码登录')
     }
 
@@ -289,8 +293,9 @@ export class Session {
         this.credentials.clearLogin()
         this.clearUserCache()
         this.expiryStore.clear()
+        this.onAuthChange?.()
         this.notifyLogin({ phase: 'idle' })
-        this.ctx.logger.info('退出登录')
+        this.ctx.logger.info('退出登录，已清除推荐缓存')
         return { loggedIn: false }
     }
 
@@ -325,6 +330,7 @@ export class Session {
         if (this.pollTimer === null) return
         if (Date.now() > this.pollDeadline) {
             this.stopPolling()
+            this.ctx.logger.info('登录二维码已过期')
             this.notifyLogin({ phase: 'expired' })
             return
         }
@@ -333,7 +339,12 @@ export class Session {
         catch { return } // 单次网络失败不中断轮询
 
         const code = Number(res.body?.code)
-        if (code === 800) { this.stopPolling(); this.notifyLogin({ phase: 'expired' }); return }
+        if (code === 800) {
+            this.stopPolling()
+            this.ctx.logger.info('登录二维码已过期')
+            this.notifyLogin({ phase: 'expired' })
+            return
+        }
         if (code === 803) {
             this.stopPolling()
             const setCookies = Array.isArray(res.cookie) ? res.cookie : []
@@ -342,10 +353,13 @@ export class Session {
             this.scheduleSessionRefresh(SESSION_REFRESH_MS)
             const account = await this.fetchStatus()
             this.writeUserCache(account)
+            this.onAuthChange?.()
+            this.ctx.logger.info(`扫码登录成功 uid=${maskId(account.user?.uid)} 昵称=${account.user?.nickname || '(未知)'}，已清除推荐缓存`)
             this.notifyLogin({ phase: 'success' }, account)
             return
         }
         if (code === 802 && this.loginState.phase !== 'scanned') {
+            this.ctx.logger.info('登录二维码已扫描，等待确认')
             this.notifyLogin({ ...this.loginState, phase: 'scanned' })
         }
     }

@@ -2,7 +2,7 @@ import { bootstrap, call, getCredentials, type NcmResponse } from './ncm.ts'
 import { Session } from './session.ts'
 import { PlaylistImporter } from './playlist-import.ts'
 import { registerSessionActions, registerPlaylistActions } from './settings-view.ts'
-import { registerRecommendCommands } from './recommend.ts'
+import { registerRecommendCommands, clearRecommendCache } from './recommend.ts'
 import { registerCommentCommands } from './comments.ts'
 import { QUALITY_TO_LEVEL, LEVEL_TO_QUALITY, mergeDetail, toSong, toLyric } from './mapper.ts'
 import { matchLyricLine, shouldComplete } from './lyricHint.ts'
@@ -77,7 +77,7 @@ async function fillLyricHints(keyword: string, items: leafy.Plugin.SearchItem[])
 export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
     await bootstrap(ctx)
     // 会话：扫码登录 + 定时换票。action 注册在视图侧，定时器生命周期跟随插件。
-    const session = new Session(ctx as PluginContext, getCredentials())
+    const session = new Session(ctx as PluginContext, getCredentials(), clearRecommendCache)
     session.ensureSessionRefresh()
     registerSessionActions(ctx as PluginContext, session)
     const importer = new PlaylistImporter(ctx as PluginContext, session)

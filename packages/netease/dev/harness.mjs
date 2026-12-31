@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setup } from '../index.ts'
 import { contractErrors } from '../../../../leafy/plugin-host/errors.mjs'
 
@@ -22,7 +25,7 @@ export function makeCtx(cookie) {
     const playlistSongs = new Map()
     const ctx = {
         dirPath: new URL('..', import.meta.url).pathname,
-        dataDirPath: './dev/.dev-data',
+        dataDirPath: mkdtempSync(join(tmpdir(), 'leafy-ncm-dev-')),
         runtimeVersion: process.version,
         getInstalledPlugins: () => ['netease-cloud-music'],
         logger: noopLogger,
