@@ -1,5 +1,5 @@
 /**
- * 带内存镜像的 storage 读写（leafy 新 ctx 版）。
+ * 带内存镜像的 storage 读写。
  *
  * ctx.storage 是同步的（JSON 文件 + 内存 cache），但高频变量（cookie / deviceId）
  * 仍走本模块的内存镜像，避免每次都触发 storage 的 JSON 序列化路径。

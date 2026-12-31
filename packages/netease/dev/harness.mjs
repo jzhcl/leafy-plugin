@@ -13,6 +13,13 @@ export function makeCtx(cookie) {
     const pushes = []
     const store = new Map()
     if (cookie) store.set('cookie', cookie)
+    const songRows = new Map()
+    const songsById = new Map()
+    const playlistRows = new Map([['playlist-dev', {
+        id: 'playlist-dev', name: '探针目标歌单', pluginId: 'netease-cloud-music',
+        createdAt: '', updatedAt: '',
+    }]])
+    const playlistSongs = new Map()
     const ctx = {
         dirPath: new URL('..', import.meta.url).pathname,
         dataDirPath: './dev/.dev-data',
@@ -40,16 +47,38 @@ export function makeCtx(cookie) {
         },
         sdk: {
             errors: contractErrors,
-            createSong: async () => ({ success: true, value: 'song-dev' }),
-            createPlaylist: async () => ({ success: true, value: 'playlist-dev' }),
-            addSongsToPlaylist: async () => ({ success: true, value: true }),
-            getAllPlaylists: async () => ({ success: true, value: [] }),
-            getSongs: async () => ({ success: true, value: [] }),
+            createSong: async (song) => {
+                const id = `song-${String(song.pluginSongId)}`
+                songRows.set(String(song.pluginSongId), id)
+                songsById.set(id, { ...song, id })
+                return { success: true, value: id }
+            },
+            createPlaylist: async (playlist) => {
+                const id = `playlist-${playlistRows.size + 1}`
+                playlistRows.set(id, { ...playlist, id })
+                return { success: true, value: id }
+            },
+            addSongsToPlaylist: async (playlistId, songIds) => {
+                if (!playlistRows.has(playlistId)) return { success: false, error: '歌单不存在' }
+                playlistSongs.set(playlistId, [...(playlistSongs.get(playlistId) || []), ...songIds])
+                return { success: true, value: true }
+            },
+            getAllPlaylists: async () => ({ success: true, value: [...playlistRows.values()] }),
+            getPlaylistSongs: async (playlistId) => {
+                if (!playlistRows.has(playlistId)) return { success: false, error: '歌单不存在' }
+                const ids = playlistSongs.get(playlistId) || []
+                return { success: true, value: ids.map((id) => songsById.get(id)).filter(Boolean) }
+            },
+            getSongIds: async (pluginId, pluginSongIds) => ({
+                success: true,
+                value: pluginSongIds.map((id) => pluginId === 'netease-cloud-music' ? songRows.get(String(id)) : undefined),
+            }),
+            getSongs: async (songIds) => ({ success: true, value: songIds.map((id) => songsById.get(id)).filter(Boolean) }),
             updateSong: async () => ({ success: true, value: true }),
             updateSongLyric: async () => ({ success: true, value: true }),
         },
     }
-    return { ctx, commands, viewHandlers, pushes, store }
+    return { ctx, commands, viewHandlers, pushes, store, songRows, playlistRows, playlistSongs }
 }
 
 export async function load(cookie) {

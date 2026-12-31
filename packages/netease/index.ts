@@ -81,6 +81,7 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
     session.ensureSessionRefresh()
     registerSessionActions(ctx as PluginContext, session)
     const importer = new PlaylistImporter(ctx as PluginContext, session)
+    const cancelAutoSync = importer.scheduleAutoSync()
     registerPlaylistActions(ctx as PluginContext, session, importer)
     registerRecommendCommands(ctx as PluginContext)
     registerCommentCommands(ctx as PluginContext)
@@ -183,7 +184,8 @@ export async function setup(ctx: SetupCtx): Promise<{ dispose(): void }> {
 
     return {
         dispose() {
-            // 扫码轮询与换票定时器不能跨插件生命周期存活
+            // 扫码轮询、换票与自动同步定时器不能跨插件生命周期存活
+            cancelAutoSync()
             session.dispose()
         },
     }
