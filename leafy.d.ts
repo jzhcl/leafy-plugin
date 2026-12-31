@@ -419,6 +419,8 @@ interface PluginSDK {
     getAllPlaylists(): Promise<Result<leafy.Playlist[]>>
     /** 返回歌单内全部歌曲，顺序与歌单一致；歌单不存在时失败 */
     getPlaylistSongs(playlistId: string): Promise<Result<leafy.Song[]>>
+    /** 查询插件歌曲是否已入库：返回与入参等长的数组，按位给出 songs 表中的歌曲 id；未入库为 undefined */
+    getSongIds(pluginId: string, pluginSongIds: string[]): Promise<Result<(string | undefined)[]>>
     getSongs(songIds: string[]): Promise<Result<leafy.Song[]>>
     updateSong(songId: string, patch: Partial<leafy.Plugin.Song>): Promise<Result<boolean>>
     /** patch 不含宿主派生字段（id / isLiked / downloadQualities 等） */
