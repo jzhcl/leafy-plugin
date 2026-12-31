@@ -417,6 +417,8 @@ interface PluginSDK {
     createPlaylist(playlist: leafy.Plugin.Playlist): Promise<Result<string>>
     addSongsToPlaylist(playlistId: string, songIds: string[]): Promise<Result<boolean>>
     getAllPlaylists(): Promise<Result<leafy.Playlist[]>>
+    /** 返回歌单内全部歌曲，顺序与歌单一致；歌单不存在时失败 */
+    getPlaylistSongs(playlistId: string): Promise<Result<leafy.Song[]>>
     getSongs(songIds: string[]): Promise<Result<leafy.Song[]>>
     updateSong(songId: string, patch: Partial<leafy.Plugin.Song>): Promise<Result<boolean>>
     /** patch 不含宿主派生字段（id / isLiked / downloadQualities 等） */
