@@ -415,7 +415,6 @@ export class Session {
             this.ctx.logger.warn(
                 `汽水扫码要求二次验证：ways=${res.mfa.verifyWays.join(',') || '(无)'} sms=${res.mfa.smsAvailable} mobile=${res.mfa.mobile || '(无)'} params=${Object.keys(res.mfa.verifyParams).join(',') || '(无)'}${res.mfa.verifyTicket ? ' verifyTicket=有' : ''}${res.mfa.decisionUrl ? ` url=${res.mfa.decisionUrl}` : ''}${desc ? ` desc=${desc}` : ''}`,
             )
-            if (res.mfa.rawJson) this.ctx.logger.warn(`汽水二次验证决策：${res.mfa.rawJson}`)
             if (res.mfa.smsAvailable) {
                 this.applyState(gen, {
                     phase: 'verify',
