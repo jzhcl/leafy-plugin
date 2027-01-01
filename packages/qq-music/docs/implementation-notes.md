@@ -302,3 +302,24 @@ expired_at         = 2026-10-29 02:28:58   ← 只比签发晚 2 小时
 3. 凭据从响应体取；请求 Cookie 由凭据派生
 4. musickey 寿命 2 小时，QQ 扫码续期走 `QQLogin`，失败别清登录
 5. 微信是长轮询（35s 超时 + 顺序循环），QQ 是短轮询（2s）
+
+---
+
+## 八、歌单发现与插件页（2027-01-01 实测）
+
+| 场景 | 实测口径 | 备注 |
+|---|---|---|
+| 搜索歌单 / 曲风发现 | `music.search.SearchCgiService/DoSearchForQQMusicMobile`，`search_type=3`，必须带 `{ platform: 'desktop' }` 与 `highlight: 1` | 响应在 `body.body.item_songlist`；缺 platform 时所有 `item_*` 均为空。分页 `page_num` 从 1 起，源站每页实际条数可能少于 `num_per_page`，总数在 `meta.sum` |
+| 歌单广场分类 | `music.playlist.PlaylistSquare` 下 `GetCategory / GetAllCategory / GetPlaylistCategory / GetCategoryInfo / GetTagList / GetCategoryTag` 均返回 `code=40000`；`GetRecommendFeed` 忽略 `Category` 参数 | 曲风发现改用固定热门曲风标签复用歌单搜索，不再依赖分类接口 |
+| 分享链接解析 | `y.qq.com/n/ryqq/playlist/<id>`、纯数字 ID 等按 `/playlist/(\d+)` 或 `songlistid=` 抽取，再走 `CgiGetDiss(disstid)` 取 `dirinfo` | `dirinfo` 给 `title / picurl / desc / host_nick / vec_tagname / songnum` |
+| 用户歌单分组 | `GetPlaylistByUin` 的 `v_playlist[].opType`：`opType=5` 为「我喜欢」，`opType=0` 归自建，其余归收藏 | 除 5 外尚未在登录态真网核验；拿到凭据后需复核分组准确性 |
+
+页面骨架与宿主入口约束同 netease 0.1.1：根 `page.html` 只作同步跳转，核心 UI 在 `view/`，图标本地内联 Bootstrap Icons，主题由 `QqUI.applyTheme()` 统一派生。QQ 与网易云的差异：
+
+- 顶栏与左栏均为 QQ / 微信双扫码入口；账号资料无会员到期字段，只显示 `VIP / SVIP` 档位。
+- 榜单摘要 `GetAll` 自带前 3 首预览，首屏推荐回源 4 次（无网易云的逐榜 `top_list` 放大请求）。
+- `test-recommend.mjs` 歌单详情允许少量无音源下架曲目（源站大歌单可能夹杂 `file` 各档尺寸全 0 的曲目），仍严格校验主体字段并限制无音源比例 ≤ max(3, 5%)。
+- 宿主 `addSongsToPlaylist` 把现有歌曲整体后移，再按传入数组正序插到歌单首部；批量写入必须传源歌单正序。逐首写入时代遗留的倒序循环会让源歌单第一首落到最后，迁移到批量后不能沿用。
+- 宿主在 WebView2 层已全局关闭原生右键菜单（`SetAreDefaultContextMenusEnabled(false)`），插件页无需自行拦截 `contextmenu`，仍可自由实现自定义右键菜单。
+- 日志沿用宿主 `ctx.logger`：命中/调度/去重明细用 `debug`，状态变化（含二维码过期、取消授权）用 `info`，异常与放弃用 `warn`；不输出凭据或完整歌曲列表，uid 脱敏。
+- 注释按工程理念第七节：只留现在时态的持续约束、职责与分支机制；分隔线、bug 成因叙事、变更警示与待验证状态一律不进代码，归本文件或 agent 记忆。
