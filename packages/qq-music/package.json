@@ -1,6 +1,6 @@
 {
   "name": "@leafy-plugin/qq-music",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "QQ 音乐音源：搜索、播放与逐字歌词，支持 QQ / 微信扫码登录、评论回复、推荐榜单及个人歌单导入",
