@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { requestCgi, type RequestResult } from './utils/request.ts'
 import { getCookieString } from './utils/credential.ts'
@@ -7,8 +9,12 @@ import { toHttpsUrl } from './utils/url.ts'
 const DAILY_PAGE_SIZE = 8
 const NEWS_SONGS_PAGE_SIZE = 8
 const CARD_PAGE_SIZE = 6
-/** 快照缓存时长：翻页期间保持同一份数据；过期后重新拉取 */
-const SNAPSHOT_TTL_MS = 5 * 60 * 1000
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000
+const CACHE_VERSION = 1
+const CACHE_FILE = 'recommend-cache.json'
+const DAILY_HOUR_MS = 6 * 60 * 60 * 1000
+const TZ_OFFSET_MS = 8 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
 const TOP_DETAIL_PAGE_SIZE = 100
 const PLAYLIST_DETAIL_PAGE_SIZE = 300
 const TOP_PREVIEW_COUNT = 3
@@ -28,34 +34,199 @@ interface TopListDetailArgs {
     topList?: leafy.Plugin.TopListSummary
 }
 
+type CgiFn = (module: string, method: string, param?: Record<string, unknown>) => Promise<RequestResult>
+const defaultCgi: CgiFn = (module, method, param = {}) =>
+    requestCgi(module, method, param, { cookie: getCookieString() })
+
+interface CacheEntry {
+    at: number
+    expireAt: number
+    value: unknown
+    parentKey?: string
+    parentAt?: number
+}
+
+interface RadarState {
+    items: leafy.Plugin.RecommendSongItem[]
+    nextPage: number
+    hasMore: boolean
+}
+
+let cgiFn: CgiFn = defaultCgi
+let cacheFile = ''
+let entries = new Map<string, CacheEntry>()
+let loaded = false
+let dirty = false
+let flushQueued = false
+let generation = 0
+let logger: PluginLogger | undefined
+const inflight = new Map<string, Promise<unknown>>()
+const log = (level: 'info' | 'warn' | 'debug', text: string): void => logger?.[level](text)
+const minutesLeft = (ms: number): number => Math.max(0, Math.round(ms / 60000))
+
 const cgiOk = (res: RequestResult | undefined): boolean =>
     res?.status === 200 && Number(res?.body?.code) === 0
 
-/** 带凭据 cookie 的 CGI 调用（未登录时只有 guid，不影响匿名可用） */
-const cgi = (module: string, method: string, param: Record<string, unknown> = {}): Promise<RequestResult> =>
-    requestCgi(module, method, param, { cookie: getCookieString() })
-
-
-interface SnapshotEntry {
-    at: number
-    value: Promise<unknown>
+/** 每日推荐按北京时间 06:00 换缓存周期，切点取写入时刻之后的第一个 06:00 */
+function dailyExpireAt(at: number): number {
+    const local = at + TZ_OFFSET_MS
+    const target = Math.floor(local / DAY_MS) * DAY_MS + DAILY_HOUR_MS
+    return (target > local ? target : target + DAY_MS) - TZ_OFFSET_MS
 }
 
-const snapshots = new Map<string, SnapshotEntry>()
+function loadCacheFile(): void {
+    if (loaded) return
+    loaded = true
+    if (!cacheFile) return
+    try {
+        const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'))
+        if (parsed?.version !== CACHE_VERSION || !parsed.entries || typeof parsed.entries !== 'object') return
+        for (const [key, raw] of Object.entries(parsed.entries)) {
+            if (raw && typeof raw === 'object' &&
+                typeof (raw as CacheEntry).at === 'number' &&
+                typeof (raw as CacheEntry).expireAt === 'number') {
+                entries.set(key, raw as CacheEntry)
+            }
+        }
+    } catch {
+    }
+}
 
-/**
- * 取近期快照。并发请求共用同一个 Promise；失败时立刻清掉，下一次重新拉取。
- * 只在插件进程内有效，不落盘。
- */
-function cachedSnapshot<T>(key: string, load: () => Promise<T>): Promise<T> {
-    const hit = snapshots.get(key)
-    if (hit && Date.now() - hit.at < SNAPSHOT_TTL_MS) return hit.value as Promise<T>
-    const value = load()
-    snapshots.set(key, { at: Date.now(), value })
-    void value.catch(() => {
-        if (snapshots.get(key)?.value === value) snapshots.delete(key)
+function flushCache(): void {
+    if (!dirty || !cacheFile) return
+    dirty = false
+    try {
+        mkdirSync(join(cacheFile, '..'), { recursive: true })
+        const tmp = `${cacheFile}.${process.pid}.tmp`
+        writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, entries: Object.fromEntries(entries) }) + '\n', 'utf8')
+        renameSync(tmp, cacheFile)
+    } catch (err) {
+        log('warn', `推荐缓存写盘失败：${String((err as Error)?.message ?? err)}`)
+    }
+}
+
+function schedulePersist(): void {
+    dirty = true
+    if (flushQueued) return
+    flushQueued = true
+    queueMicrotask(() => {
+        flushQueued = false
+        flushCache()
     })
-    return value
+}
+
+/** 清掉全部推荐缓存（含详情），供登录态变化时调用 */
+export function clearRecommendCache(): void {
+    const removed = entries.size
+    generation++
+    loaded = true
+    entries.clear()
+    inflight.clear()
+    dirty = false
+    if (cacheFile) {
+        try { rmSync(cacheFile, { force: true }) } catch {}
+    }
+    log('info', `推荐缓存已清除（${removed} 项）`)
+}
+
+function isFresh(entry: CacheEntry, now: number): boolean {
+    return now < entry.expireAt
+}
+
+async function cached<T>(
+    key: string,
+    expireAtOf: (at: number) => number,
+    load: () => Promise<T>,
+): Promise<T> {
+    loadCacheFile()
+    const gen = generation
+    const now = Date.now()
+    const hit = entries.get(key)
+    if (hit && isFresh(hit, now)) {
+        log('debug', `推荐缓存命中 ${key}（剩余 ${minutesLeft(hit.expireAt - now)} 分钟）`)
+        return hit.value as T
+    }
+    const pending = inflight.get(key)
+    if (pending) return pending as Promise<T>
+
+    const task = load().then(
+        (value) => {
+            if (gen === generation) {
+                const at = Date.now()
+                const expireAt = expireAtOf(at)
+                entries.set(key, { at, expireAt, value })
+                schedulePersist()
+                log('debug', `推荐缓存回源 ${key}（有效 ${minutesLeft(expireAt - at)} 分钟）`)
+            }
+            return value
+        },
+        (err: unknown) => {
+            if (gen === generation) {
+                entries.delete(key)
+                schedulePersist()
+            }
+            throw err
+        },
+    ).finally(() => {
+        if (inflight.get(key) === task) inflight.delete(key)
+    })
+    inflight.set(key, task)
+    return task as Promise<T>
+}
+
+/** 详情缓存以父级摘要列表的有效期为寿命：父级刷新或过期时自动失效 */
+async function cachedDetail<T>(
+    key: string,
+    parentPrefix: string,
+    load: () => Promise<T>,
+): Promise<T> {
+    loadCacheFile()
+    const gen = generation
+    const now = Date.now()
+    const findParent = (): CacheEntry | undefined => {
+        let best: CacheEntry | undefined
+        for (const [k, e] of entries) {
+            if (k.startsWith(parentPrefix) && isFresh(e, now) && (!best || e.at > best.at)) best = e
+        }
+        return best
+    }
+    const hit = entries.get(key)
+    const parent = findParent()
+    if (hit && parent && hit.parentAt === parent.at && isFresh(parent, now)) {
+        log('debug', `详情缓存命中 ${key}（父级未过期）`)
+        return hit.value as T
+    }
+    const pending = inflight.get(key)
+    if (pending) return pending as Promise<T>
+
+    const task = load().then(
+        (value) => {
+            const curParent = findParent()
+            if (gen === generation && curParent) {
+                entries.set(key, {
+                    at: Date.now(),
+                    expireAt: curParent.expireAt,
+                    value,
+                    parentKey: parentPrefix,
+                    parentAt: curParent.at,
+                })
+                schedulePersist()
+                log('debug', `详情缓存回源 ${key}（随父级到期）`)
+            }
+            return value
+        },
+        (err: unknown) => {
+            if (gen === generation) {
+                entries.delete(key)
+                schedulePersist()
+            }
+            throw err
+        },
+    ).finally(() => {
+        if (inflight.get(key) === task) inflight.delete(key)
+    })
+    inflight.set(key, task)
+    return task as Promise<T>
 }
 
 function resolvePaging(
@@ -121,7 +292,6 @@ function readRadarReason(vecItem: any): string | undefined {
     return text || undefined
 }
 
-
 function mapRecommendPlaylist(basic: any): leafy.Plugin.RecommendPlaylistSummary | null {
     if (!basic || basic.tid == null || String(basic.tid).trim() === '') return null
     const out: leafy.Plugin.RecommendPlaylistSummary = {
@@ -158,20 +328,21 @@ async function loadRecommendPlaylistsPage(
     errors: PluginErrors,
 ): Promise<leafy.Plugin.PagedResult<leafy.Plugin.RecommendPlaylistSummary>> {
     const from = (page - 1) * pageSize
-    const res = await cgi('music.playlist.PlaylistSquare', 'GetRecommendFeed', { From: from, Size: pageSize })
-    if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐推荐歌单接口请求失败')
-    const body = res.body ?? {}
-    const raw: any[] = Array.isArray(body.List) ? body.List : []
-    const items = raw
-        .map((it: any) => mapRecommendPlaylist(it?.Playlist?.basic))
-        .filter((p: any): p is leafy.Plugin.RecommendPlaylistSummary => p !== null)
-    return { items, isEnd: items.length === 0 || body.HasMore !== true }
+    return cached(`playlists:${from}:${pageSize}`, (at) => at + CACHE_TTL_MS, async () => {
+        const res = await cgiFn('music.playlist.PlaylistSquare', 'GetRecommendFeed', { From: from, Size: pageSize })
+        if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐推荐歌单接口请求失败')
+        const body = res.body ?? {}
+        const raw: any[] = Array.isArray(body.List) ? body.List : []
+        const items = raw
+            .map((it: any) => mapRecommendPlaylist(it?.Playlist?.basic))
+            .filter((p: any): p is leafy.Plugin.RecommendPlaylistSummary => p !== null)
+        return { items, isEnd: items.length === 0 || body.HasMore !== true }
+    })
 }
 
-
 async function loadNewSongs(errors: PluginErrors): Promise<leafy.Plugin.RecommendSongItem[]> {
-    return cachedSnapshot('qq:newsongs', async () => {
-        const res = await cgi('newsong.NewSongServer', 'get_new_song_info', { type: 5 })
+    return cached('newsongs', (at) => at + CACHE_TTL_MS, async () => {
+        const res = await cgiFn('newsong.NewSongServer', 'get_new_song_info', { type: 5 })
         if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐推荐新歌接口请求失败')
         const raw: any[] = Array.isArray(res.body?.songlist) ? res.body.songlist : []
         return raw
@@ -180,77 +351,65 @@ async function loadNewSongs(errors: PluginErrors): Promise<leafy.Plugin.Recommen
     })
 }
 
-
-interface RadarState {
-    at: number
-    items: leafy.Plugin.RecommendSongItem[]
-    nextPage: number
-    hasMore: boolean
-    loading: Promise<void> | null
-}
-
-const freshRadar = (): RadarState => ({
-    at: Date.now(),
-    items: [],
-    nextPage: 1,
-    hasMore: true,
-    loading: null,
-})
-
-let radarState: RadarState = freshRadar()
+const freshRadar = (): RadarState => ({ items: [], nextPage: 1, hasMore: true })
 
 /**
- * 确保雷达快照里至少累积到 `until` 条。
- * 单页固定 10 首；用 `loading` 合并并发拉取；失败清空快照让下次重试。
+ * 雷达各页是独立抽样，累积快照按 pluginSongId 去重；
+ * 已累积的快照按 06:00 日切持久化，重启后继续翻页不重复回源。
  */
 async function ensureRadarItems(until: number, errors: PluginErrors): Promise<RadarState> {
-    if (Date.now() - radarState.at > SNAPSHOT_TTL_MS && !radarState.loading) radarState = freshRadar()
-    const state = radarState
-    // 单次最多补拉几页（防上游 HasMore 异常导致死循环）
+    loadCacheFile()
+    const gen = generation
+    const cachedRadar = entries.get('radar')
+    let state: RadarState
+    if (cachedRadar && isFresh(cachedRadar, Date.now())) {
+        state = cachedRadar.value as RadarState
+        log('debug', `推荐缓存命中 radar（剩余 ${minutesLeft(cachedRadar.expireAt - Date.now())} 分钟）`)
+    } else {
+        state = freshRadar()
+        log('debug', '推荐缓存回源 radar')
+    }
     let rounds = 0
 
     while (state.items.length < until && state.hasMore && rounds < 8) {
         rounds++
-        if (!state.loading) {
-            state.loading = (async () => {
-                const page = state.nextPage
-                const res = await cgi('music.recommend.TrackRelationServer', 'GetRadarSong', {
-                    Page: page,
-                    ReqType: 0,
-                    FavSongs: [],
-                    EntranceSongs: [],
-                })
-                if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐雷达推荐接口请求失败')
-                const vec: any[] = Array.isArray(res.body?.VecSongs) ? res.body.VecSongs : []
-                // 推荐理由在 VecSongs[i].RadioRecTag 上（与 Track 平级），映射到 RecommendSongItem.reason
-                const items: leafy.Plugin.RecommendSongItem[] = vec
-                    .map((v: any) => {
-                        const t = v?.Track
-                        if (!t || typeof t.mid !== 'string' || !t.mid.trim()) return null
-                        const item = toRecommendSong(toSong(t))
-                        const reason = readRadarReason(v)
-                        if (reason) item.reason = reason
-                        return item
-                    })
-                    .filter((x): x is leafy.Plugin.RecommendSongItem => x !== null)
-                // 雷达各页是独立抽样，页间可能抽到同一首：累积快照按 pluginSongId 去重
-                const seen = new Set(state.items.map((s) => s.pluginSongId))
-                for (const item of items) {
-                    if (seen.has(item.pluginSongId)) continue
-                    seen.add(item.pluginSongId)
-                    state.items.push(item)
-                }
-                state.hasMore = res.body?.HasMore === true && items.length > 0
-                state.nextPage = page + 1
-            })().finally(() => {
-                state.loading = null
-            })
+        const page = state.nextPage
+        const res = await cgiFn('music.recommend.TrackRelationServer', 'GetRadarSong', {
+            Page: page,
+            ReqType: 0,
+            FavSongs: [],
+            EntranceSongs: [],
+        })
+        if (!cgiOk(res)) {
+            if (gen === generation) {
+                entries.delete('radar')
+                schedulePersist()
+            }
+            throw new errors.NetworkError('QQ 音乐雷达推荐接口请求失败')
         }
-        try {
-            await state.loading
-        } catch (err) {
-            if (radarState === state) radarState = freshRadar()
-            throw err
+        const vec: any[] = Array.isArray(res.body?.VecSongs) ? res.body.VecSongs : []
+        const items: leafy.Plugin.RecommendSongItem[] = vec
+            .map((v: any) => {
+                const t = v?.Track
+                if (!t || typeof t.mid !== 'string' || !t.mid.trim()) return null
+                const item = toRecommendSong(toSong(t))
+                const reason = readRadarReason(v)
+                if (reason) item.reason = reason
+                return item
+            })
+            .filter((x): x is leafy.Plugin.RecommendSongItem => x !== null)
+        const seen = new Set(state.items.map((s) => s.pluginSongId))
+        for (const item of items) {
+            if (seen.has(item.pluginSongId)) continue
+            seen.add(item.pluginSongId)
+            state.items.push(item)
+        }
+        state.hasMore = res.body?.HasMore === true && items.length > 0
+        state.nextPage = page + 1
+        if (gen === generation) {
+            const at = Date.now()
+            entries.set('radar', { at, expireAt: dailyExpireAt(at), value: state })
+            schedulePersist()
         }
     }
     return state
@@ -268,7 +427,6 @@ async function loadRecommendDailyPage(
     const isEnd = items.length === 0 || (!state.hasMore && start + items.length >= state.items.length)
     return { items, isEnd }
 }
-
 
 function mapTopPreviews(raw: unknown): leafy.Plugin.TopListSongPreview[] {
     if (!Array.isArray(raw)) return []
@@ -310,8 +468,8 @@ function mapTopListSummary(raw: any, groupName?: string): leafy.Plugin.TopListSu
 }
 
 async function loadTopLists(errors: PluginErrors): Promise<leafy.Plugin.TopListSummary[]> {
-    return cachedSnapshot('qq:toplists', async () => {
-        const res = await cgi('music.musicToplist.Toplist', 'GetAll', {})
+    return cached('toplists', (at) => at + CACHE_TTL_MS, async () => {
+        const res = await cgiFn('music.musicToplist.Toplist', 'GetAll', {})
         if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐排行榜接口请求失败')
         const groups: any[] = Array.isArray(res.body?.group) ? res.body.group : []
         const out: leafy.Plugin.TopListSummary[] = []
@@ -327,7 +485,6 @@ async function loadTopLists(errors: PluginErrors): Promise<leafy.Plugin.TopListS
     })
 }
 
-
 async function fetchRecommendPlaylistDetail(
     input: leafy.Plugin.RecommendPlaylistSummary | undefined,
     errors: PluginErrors,
@@ -337,72 +494,74 @@ async function fetchRecommendPlaylistDetail(
     const disstid = Number(id)
     if (!Number.isInteger(disstid) || disstid <= 0) throw new errors.BadRequest('歌单标识不合法')
 
-    let info: any = null
-    const songs: leafy.Plugin.Song[] = []
-    let offset = 0
-    let total = 0
+    return cachedDetail(`playlistDetail:${id}`, 'playlists:', async () => {
+        let info: any = null
+        const songs: leafy.Plugin.Song[] = []
+        let offset = 0
+        let total = 0
 
-    for (let page = 0; page < MAX_DETAIL_PAGES; page++) {
-        const res = await cgi('music.srfDissInfo.DissInfo', 'CgiGetDiss', {
-            disstid,
-            dirid: 0,
-            tag: true,
-            song_begin: offset,
-            song_num: PLAYLIST_DETAIL_PAGE_SIZE,
-            userinfo: true,
-            orderlist: true,
-            // 0 = 带完整 dirinfo（1 只给曲目，dirinfo 字段全是空的）
-            onlysonglist: 0,
-        })
-        if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐歌单详情接口请求失败')
-        const body = res.body ?? {}
-        if (!info) {
-            info = body.dirinfo && typeof body.dirinfo === 'object' ? body.dirinfo : null
-            total = Number(body.total_song_num ?? info?.songnum ?? 0) || 0
+        for (let page = 0; page < MAX_DETAIL_PAGES; page++) {
+            const res = await cgiFn('music.srfDissInfo.DissInfo', 'CgiGetDiss', {
+                disstid,
+                dirid: 0,
+                tag: true,
+                song_begin: offset,
+                song_num: PLAYLIST_DETAIL_PAGE_SIZE,
+                userinfo: true,
+                orderlist: true,
+                // 0 = 带完整 dirinfo（1 只给曲目，dirinfo 字段全是空的）
+                onlysonglist: 0,
+            })
+            if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐歌单详情接口请求失败')
+            const body = res.body ?? {}
+            if (!info) {
+                info = body.dirinfo && typeof body.dirinfo === 'object' ? body.dirinfo : null
+                total = Number(body.total_song_num ?? info?.songnum ?? 0) || 0
+            }
+            const raw: any[] = Array.isArray(body.songlist) ? body.songlist : []
+            songs.push(...raw.filter((s: any) => s && trimmed(s.mid)).map((s: any) => toSong(s)))
+            offset += raw.length
+
+            if (raw.length === 0) break
+            if (Number(body.hasmore) !== 1) break
+            if (total > 0 && offset >= total) break
         }
-        const raw: any[] = Array.isArray(body.songlist) ? body.songlist : []
-        songs.push(...raw.filter((s: any) => s && trimmed(s.mid)).map((s: any) => toSong(s)))
-        offset += raw.length
 
-        if (raw.length === 0) break
-        if (Number(body.hasmore) !== 1) break
-        if (total > 0 && offset >= total) break
-    }
+        if (!info && songs.length === 0) throw new errors.UnavailableError('该歌单不存在或已下架')
 
-    if (!info && songs.length === 0) throw new errors.UnavailableError('该歌单不存在或已下架')
-
-    const detail: leafy.Plugin.RecommendPlaylistDetail = {
-        pluginPlaylistId: String(info?.id ?? id),
-        name: String(info?.title || input?.name || ''),
-        songs,
-    }
-    const pic = toHttpsUrl(info?.picurl) ?? (typeof input?.pic === 'string' ? input.pic : undefined)
-    if (pic) detail.pic = pic
-    // 公开歌单的 dirinfo 里 host_nick / desc / vec_tagname 可能为空，用宿主回传的卡片摘要兜底
-    const description = cleanRichText(info?.desc) || cleanRichText(input?.description)
-    if (description) detail.description = description
-    const creator = trimmed(info?.host_nick) || trimmed(info?.creator?.nick) || trimmed(input?.creator)
-    if (creator) detail.creator = creator
-    const avatar =
-        toHttpsUrl(info?.headurl || info?.creator?.headurl) ??
-        (typeof input?.creatorAvatar === 'string' ? toHttpsUrl(input.creatorAvatar) : undefined)
-    if (avatar) detail.creatorAvatar = avatar
-    const trackCount = Number(info?.songnum ?? total ?? 0)
-    if (trackCount > 0) detail.trackCount = Math.round(trackCount)
-    const playCount = Number(info?.listennum ?? 0)
-    if (playCount > 0) detail.playCount = Math.round(playCount)
-
-    const rawTags: unknown[] = Array.isArray(info?.vec_tagname) ? info.vec_tagname : []
-    const tags: string[] = rawTags
-        .map((t: any) => (typeof t === 'string' ? t.trim() : trimmed(t?.name)))
-        .filter((t): t is string => Boolean(t))
-    if (!tags.length && Array.isArray(input?.tags)) {
-        for (const t of input.tags) {
-            if (typeof t === 'string' && t.trim()) tags.push(t.trim())
+        const detail: leafy.Plugin.RecommendPlaylistDetail = {
+            pluginPlaylistId: String(info?.id ?? id),
+            name: String(info?.title || input?.name || ''),
+            songs,
         }
-    }
-    if (tags.length) detail.tags = tags
-    return detail
+        const pic = toHttpsUrl(info?.picurl) ?? (typeof input?.pic === 'string' ? input.pic : undefined)
+        if (pic) detail.pic = pic
+        // 公开歌单的 dirinfo 里 host_nick / desc / vec_tagname 可能为空，用宿主回传的卡片摘要兜底
+        const description = cleanRichText(info?.desc) || cleanRichText(input?.description)
+        if (description) detail.description = description
+        const creator = trimmed(info?.host_nick) || trimmed(info?.creator?.nick) || trimmed(input?.creator)
+        if (creator) detail.creator = creator
+        const avatar =
+            toHttpsUrl(info?.headurl || info?.creator?.headurl) ??
+            (typeof input?.creatorAvatar === 'string' ? toHttpsUrl(input.creatorAvatar) : undefined)
+        if (avatar) detail.creatorAvatar = avatar
+        const trackCount = Number(info?.songnum ?? total ?? 0)
+        if (trackCount > 0) detail.trackCount = Math.round(trackCount)
+        const playCount = Number(info?.listennum ?? 0)
+        if (playCount > 0) detail.playCount = Math.round(playCount)
+
+        const rawTags: unknown[] = Array.isArray(info?.vec_tagname) ? info.vec_tagname : []
+        const tags: string[] = rawTags
+            .map((t: any) => (typeof t === 'string' ? t.trim() : trimmed(t?.name)))
+            .filter((t): t is string => Boolean(t))
+        if (!tags.length && Array.isArray(input?.tags)) {
+            for (const t of input.tags) {
+                if (typeof t === 'string' && t.trim()) tags.push(t.trim())
+            }
+        }
+        if (tags.length) detail.tags = tags
+        return detail
+    })
 }
 
 async function fetchTopListDetail(
@@ -414,57 +573,65 @@ async function fetchTopListDetail(
     const topId = Number(id)
     if (!Number.isInteger(topId) || topId <= 0) throw new errors.BadRequest('榜单标识不合法')
 
-    let info: any = null
-    const rawSongs: any[] = []
-    let offset = 0
-    let total = 0
+    return cachedDetail(`topListDetail:${id}`, 'toplists', async () => {
+        let info: any = null
+        const rawSongs: any[] = []
+        let offset = 0
+        let total = 0
 
-    for (let page = 0; page < MAX_DETAIL_PAGES; page++) {
-        const res = await cgi('music.musicToplist.Toplist', 'GetDetail', {
-            topId,
-            offset,
-            num: TOP_DETAIL_PAGE_SIZE,
-            withTags: false,
-        })
-        if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐排行榜详情接口请求失败')
-        const body = res.body ?? {}
-        if (!info) {
-            info = body.data && typeof body.data === 'object' ? body.data : null
-            total = Number(info?.totalNum ?? 0) || 0
+        for (let page = 0; page < MAX_DETAIL_PAGES; page++) {
+            const res = await cgiFn('music.musicToplist.Toplist', 'GetDetail', {
+                topId,
+                offset,
+                num: TOP_DETAIL_PAGE_SIZE,
+                withTags: false,
+            })
+            if (!cgiOk(res)) throw new errors.NetworkError('QQ 音乐排行榜详情接口请求失败')
+            const body = res.body ?? {}
+            if (!info) {
+                info = body.data && typeof body.data === 'object' ? body.data : null
+                total = Number(info?.totalNum ?? 0) || 0
+            }
+            const raw: any[] = Array.isArray(body.songInfoList) ? body.songInfoList : []
+            rawSongs.push(...raw)
+            offset += raw.length
+
+            if (raw.length === 0) break
+            if (total > 0 && offset >= total) break
+            if (raw.length < TOP_DETAIL_PAGE_SIZE) break
         }
-        const raw: any[] = Array.isArray(body.songInfoList) ? body.songInfoList : []
-        rawSongs.push(...raw)
-        offset += raw.length
 
-        if (raw.length === 0) break
-        if (total > 0 && offset >= total) break
-        if (raw.length < TOP_DETAIL_PAGE_SIZE) break
-    }
+        if (!info) throw new errors.UnavailableError('该榜单不存在或已下架')
 
-    if (!info) throw new errors.UnavailableError('该榜单不存在或已下架')
-
-    const detail: leafy.Plugin.TopListDetail = {
-        pluginTopListId: String(info.topId ?? id),
-        name: String(info.title || input?.name || ''),
-        songs: rawSongs.filter((s: any) => s && trimmed(s.mid)).map((s: any) => toSong(s)),
-    }
-    const pic = toHttpsUrl(info.frontPicUrl || info.headPicUrl || info.mbFrontPicUrl)
-    if (pic) detail.pic = pic
-    const intro = cleanRichText(info.intro)
-    if (intro) detail.description = intro
-    if (typeof input?.updateFrequency === 'string' && input.updateFrequency) {
-        detail.updateFrequency = input.updateFrequency
-    }
-    if (typeof input?.group === 'string' && input.group) detail.group = input.group
-    if (total > 0) detail.trackCount = total
-    const topSongs = mapTopPreviews(info.song)
-    if (topSongs.length) detail.topSongs = topSongs
-    return detail
+        const detail: leafy.Plugin.TopListDetail = {
+            pluginTopListId: String(info.topId ?? id),
+            name: String(info.title || input?.name || ''),
+            songs: rawSongs.filter((s: any) => s && trimmed(s.mid)).map((s: any) => toSong(s)),
+        }
+        const pic = toHttpsUrl(info.frontPicUrl || info.headPicUrl || info.mbFrontPicUrl)
+        if (pic) detail.pic = pic
+        const intro = cleanRichText(info.intro)
+        if (intro) detail.description = intro
+        if (typeof input?.updateFrequency === 'string' && input.updateFrequency) {
+            detail.updateFrequency = input.updateFrequency
+        }
+        if (typeof input?.group === 'string' && input.group) detail.group = input.group
+        if (total > 0) detail.trackCount = total
+        const topSongs = mapTopPreviews(info.song)
+        if (topSongs.length) detail.topSongs = topSongs
+        return detail
+    })
 }
 
-
-export function registerRecommendCommands(ctx: PluginContext): void {
+export function registerRecommendCommands(ctx: PluginContext, cgiOverride?: CgiFn): void {
     const errors = ctx.sdk.errors
+    cgiFn = cgiOverride ?? defaultCgi
+    logger = ctx.logger
+    generation++
+    inflight.clear()
+    cacheFile = join(ctx.dataDirPath, CACHE_FILE)
+    loaded = false
+    entries = new Map()
 
     ctx.registerCommand('getRecommendDaily', async ({ page, pageSize }: PagingArgs = {}) => {
         const paging = resolvePaging(page, pageSize, DAILY_PAGE_SIZE, errors)

@@ -26,6 +26,7 @@ export default async function userPlaylist(
             coverUrl: toHttpsUrl(p.picUrl || p.bigpicUrl) ?? '',
             trackCount: Number(p.songNum) || 0,
             liked: Number(p.opType) === 5,
+            opType: Number(p.opType ?? 0) || 0,
         }))
 
     return {

@@ -26,9 +26,11 @@ export async function run(credential) {
                 try { await viewHandlers.get('qq:playlists')({ payload: {} }) } catch (e) { err = e }
                 assert(err && /请先登录/.test(err.message), `未登录调 qq:playlists 应提示先登录，实际：${err?.message ?? '未抛错'}`)
             } else {
-                const list = await viewHandlers.get('qq:playlists')({ payload: {} })
-                assert(Array.isArray(list) && list.length > 0, '带凭据 qq:playlists 应返回非空歌单列表')
-                assert(list.every((p) => typeof p.id === 'string' && p.id && typeof p.name === 'string'), '歌单项形状非法')
+                const g = await viewHandlers.get('qq:playlists')({ payload: {} })
+                assert(['liked', 'created', 'collected'].every((k) => Array.isArray(g[k])), '带凭据 qq:playlists 应返回三分组')
+                const all = [...g.liked, ...g.created, ...g.collected]
+                assert(all.length > 0, '带凭据 qq:playlists 分组应非空')
+                assert(all.every((p) => typeof p.id === 'string' && p.id && typeof p.name === 'string'), '歌单项形状非法')
             }
 
             // 公共歌单曲目可匿名读取（真网）：分页 + Song 映射形状
@@ -86,10 +88,10 @@ export async function run(credential) {
             assert(done.playlistId === 'pl-new', `playlistId 应为 pl-new，实际 ${done.playlistId}`)
             assert(Array.isArray(done.reasons) && done.reasons.length === 1 && done.reasons[0].includes('歌C'),
                 `失败原因缺失：${JSON.stringify(done.reasons)}`)
-            assert(JSON.stringify(calls.order) === JSON.stringify(['C', 'B', 'A']),
-                `写入顺序应倒序 C,B,A，实际 ${calls.order.join(',')}`)
-            assert(JSON.stringify(calls.adds) === JSON.stringify([['pl-new', ['id-B']], ['pl-new', ['id-A']]]),
-                `addSongsToPlaylist 调用不对：${JSON.stringify(calls.adds)}`)
+            assert(JSON.stringify(calls.order) === JSON.stringify(['A', 'B', 'C']),
+                `写入顺序应保持源歌单正序 A,B,C，实际 ${calls.order.join(',')}`)
+            assert(JSON.stringify(calls.adds) === JSON.stringify([['pl-new', ['id-A', 'id-B']]]),
+                `addSongsToPlaylist 应按正序批量调用：${JSON.stringify(calls.adds)}`)
             assert(calls.playlists.length === 1
                 && calls.playlists[0].name === '我的新歌单'
                 && calls.playlists[0].pic === 'https://example.com/p.jpg'
@@ -141,5 +143,5 @@ export async function run(credential) {
         } finally { handle.dispose() }
     }
 
-    return 'source ok / import reversed+failure ok / cancel ok / whole-fetch cancel ok'
+    return 'source ok / import ordered+failure ok / cancel ok / whole-fetch cancel ok'
 }

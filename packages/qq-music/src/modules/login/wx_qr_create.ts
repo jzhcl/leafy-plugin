@@ -1,6 +1,5 @@
 /**
  * 微信扫码登录 —— 生成二维码
- * ------------------------------------------------------------------
  * 走 y.qq.com 网页自己用的微信开放平台 qrconnect，返回一段 HTML，
  * 从里面抠出 `uuid`；二维码图片由开放平台按 uuid 直接给 JPEG：
  *   https://open.weixin.qq.com/connect/qrcode/<uuid>

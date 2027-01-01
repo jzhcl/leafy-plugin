@@ -70,9 +70,11 @@ export class Session {
     private generation = 0
     private refreshTimer: ReturnType<typeof setTimeout> | null = null
     private disposed = false
+    private onAuthChange?: () => void
 
-    constructor(ctx: PluginContext) {
+    constructor(ctx: PluginContext, onAuthChange?: () => void) {
         this.ctx = ctx
+        this.onAuthChange = onAuthChange
         this.accountStore = cachedValue<AccountInfo>(USER_CACHE_KEY)
     }
 
@@ -83,9 +85,9 @@ export class Session {
             if (this.loginState.phase === 'error') {
                 this.ctx.logger.warn(`登录失败：${this.loginState.error || this.loginState.message || '未知原因'}`)
             } else if (this.loginState.phase === 'expired') {
-                this.ctx.logger.warn(`登录失败：${this.loginState.message || '二维码已失效'}`)
+                this.ctx.logger.info(`二维码已过期：${this.loginState.message || '请重新生成'}`)
             } else if (this.loginState.phase === 'rejected') {
-                this.ctx.logger.warn(`登录失败：${this.loginState.message || '已取消授权'}`)
+                this.ctx.logger.info(`已取消授权：${this.loginState.message || '用户拒绝'}`)
             }
         }
         this.ctx.view.send(VIEW_ACTIONS.loginState, { ...this.loginState })
@@ -270,6 +272,7 @@ export class Session {
         if (credential && typeof credential === 'object') saveCredential(credential)
         if (guid) setDeviceGuid(guid)
         this.accountStore.clear()
+        this.onAuthChange?.()
 
         const next = getCredential()
         this.ctx.logger.info(`登录成功，有效期至 ${this.expiryText(next)}`)
@@ -300,6 +303,7 @@ export class Session {
         clearLogin()
         this.accountStore.clear()
         this.clearRefreshTimer()
+        this.onAuthChange?.()
         this.setState({ phase: 'idle', type: '', qrImage: undefined, qrUrl: undefined, message: '已退出登录', uin: undefined, error: undefined })
         this.ctx.logger.info('退出登录')
         return this.getLoginState()
@@ -323,6 +327,7 @@ export class Session {
     private dropSession(): void {
         clearLogin()
         this.accountStore.clear()
+        this.onAuthChange?.()
         this.ctx.logger.warn('登录已失效，请重新扫码登录')
         this.ctx.message.warn('QQ 音乐登录已失效，请重新扫码登录')
         this.setState({ phase: 'idle', type: '', qrImage: undefined, qrUrl: undefined, message: undefined, uin: undefined, error: undefined })

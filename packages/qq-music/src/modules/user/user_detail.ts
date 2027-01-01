@@ -1,6 +1,5 @@
 /**
  * 用户资料（昵称 / 头像 / 会员标识）
- * ------------------------------------------------------------------
  * `music.UnifiedHomepage.UnifiedHomepageSrv/GetHomepageHeader`（android）返回
  * 主页头部信息，昵称与头像在 `Info.BaseInfo`；会员标识挂在 `Info.Icons`
  * 的图标 URL 上（`nvip3.png` / `svip5.png` 这种）。这里只做展示用判断，

@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setup } from '../src/index.ts'
 import { contractErrors } from '../../../../leafy/plugin-host/errors.mjs'
 
@@ -7,18 +10,25 @@ const noopLogger = {
 }
 
 /** 模拟 leafy 的 ctx：storage 同步；view/message/sdk 在 dev 里给 noop / 记录 stub。 */
-export function makeCtx(credential) {
+export function makeCtx(credential, logger = noopLogger) {
     const commands = new Map()
     const viewHandlers = new Map()
     const pushes = []
     const store = new Map()
     if (credential) store.set('qq_credential', credential)
+    const songRows = new Map()
+    const songsById = new Map()
+    const playlistRows = new Map([['playlist-dev', {
+        id: 'playlist-dev', name: '探针目标歌单', pluginId: 'qq-music',
+        createdAt: '', updatedAt: '',
+    }]])
+    const playlistSongs = new Map()
     const ctx = {
         dirPath: new URL('..', import.meta.url).pathname,
-        dataDirPath: './dev/.dev-data',
+        dataDirPath: mkdtempSync(join(tmpdir(), 'leafy-qq-dev-')),
         runtimeVersion: process.version,
         getInstalledPlugins: () => ['qq-music'],
-        logger: noopLogger,
+        logger,
         registerCommand(name, handler) {
             if (commands.has(name)) throw new Error(`重复注册命令 ${name}`)
             commands.set(name, handler)
@@ -40,16 +50,38 @@ export function makeCtx(credential) {
         },
         sdk: {
             errors: contractErrors,
-            createSong: async () => ({ success: true, value: 'song-dev' }),
-            createPlaylist: async () => ({ success: true, value: 'playlist-dev' }),
-            addSongsToPlaylist: async () => ({ success: true, value: true }),
-            getAllPlaylists: async () => ({ success: true, value: [] }),
-            getSongs: async () => ({ success: true, value: [] }),
+            createSong: async (song) => {
+                const id = `song-${String(song.pluginSongId)}`
+                songRows.set(String(song.pluginSongId), id)
+                songsById.set(id, { ...song, id })
+                return { success: true, value: id }
+            },
+            createPlaylist: async (playlist) => {
+                const id = `playlist-${playlistRows.size + 1}`
+                playlistRows.set(id, { ...playlist, id })
+                return { success: true, value: id }
+            },
+            addSongsToPlaylist: async (playlistId, songIds) => {
+                if (!playlistRows.has(playlistId)) return { success: false, error: '歌单不存在' }
+                playlistSongs.set(playlistId, [...(playlistSongs.get(playlistId) || []), ...songIds])
+                return { success: true, value: true }
+            },
+            getAllPlaylists: async () => ({ success: true, value: [...playlistRows.values()] }),
+            getPlaylistSongs: async (playlistId) => {
+                if (!playlistRows.has(playlistId)) return { success: false, error: '歌单不存在' }
+                const ids = playlistSongs.get(playlistId) || []
+                return { success: true, value: ids.map((id) => songsById.get(id)).filter(Boolean) }
+            },
+            getSongIds: async (pluginId, pluginSongIds) => ({
+                success: true,
+                value: pluginSongIds.map((id) => pluginId === 'qq-music' ? songRows.get(String(id)) : undefined),
+            }),
+            getSongs: async (songIds) => ({ success: true, value: songIds.map((id) => songsById.get(id)).filter(Boolean) }),
             updateSong: async () => ({ success: true, value: true }),
             updateSongLyric: async () => ({ success: true, value: true }),
         },
     }
-    return { ctx, commands, viewHandlers, pushes, store }
+    return { ctx, commands, viewHandlers, pushes, store, songRows, playlistRows, playlistSongs }
 }
 
 export async function load(credential) {

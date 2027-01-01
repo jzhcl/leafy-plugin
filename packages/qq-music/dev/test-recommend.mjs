@@ -105,7 +105,17 @@ export async function run(credential) {
     const plSummary = p1.items[0]
     const pd = await commands.get('getRecommendPlaylistDetail')({ playlist: plSummary })
     assert(pd.pluginPlaylistId === plSummary.pluginPlaylistId && pd.name === plSummary.name, '歌单详情摘要与入参不一致')
-    assert(Array.isArray(pd.songs) && pd.songs.length > 0 && pd.songs.every(songOk), '歌单详情曲目形状非法')
+    // 源站大歌单可能夹杂已下架曲目（file 各档尺寸为 0 → qualityInfo 为空），保留主体字段严格校验并限制无音源比例
+    const detailSongOk = (song) =>
+        typeof song?.pluginSongId === 'string' && song.pluginSongId.length > 0 &&
+        typeof song.name === 'string' && song.name.length > 0 &&
+        typeof song.singer === 'string' && typeof song.duration === 'number' && song.duration > 0 &&
+        song.pluginId === undefined && Array.isArray(song.meta?.qualityInfo) &&
+        Boolean(song.meta?.plugin?.['qq-music']?.mediaMid)
+    assert(Array.isArray(pd.songs) && pd.songs.length > 0 && pd.songs.every(detailSongOk), '歌单详情曲目形状非法')
+    const noAudio = pd.songs.filter((s) => !songOk(s))
+    assert(noAudio.length <= Math.max(3, Math.floor(pd.songs.length * 0.05)),
+        `歌单详情无音源曲目过多：${noAudio.length}/${pd.songs.length}`)
     if (pd.description !== undefined) assert(!/<\/?[a-z][^>]*>/i.test(pd.description), '歌单详情 description 应已去 HTML')
     if (plSummary.creator) assert(pd.creator === plSummary.creator, `歌单创建者应从摘要回填：${pd.creator} vs ${plSummary.creator}`)
     if (plSummary.tags?.length) assert(JSON.stringify(pd.tags) === JSON.stringify(plSummary.tags), '歌单标签应从摘要回填')

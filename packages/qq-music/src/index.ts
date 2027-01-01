@@ -6,7 +6,7 @@ import { parseLyricPlain, stripKanaLines, stripNoTranslationLines } from './qrc.
 import { Session } from './session.ts'
 import { registerSessionActions, registerPlaylistActions } from './settings-view.ts'
 import { PlaylistImporter } from './playlist-import.ts'
-import { registerRecommendCommands } from './recommend.ts'
+import { registerRecommendCommands, clearRecommendCache } from './recommend.ts'
 import { registerCommentCommands } from './comments.ts'
 
 interface SearchArgs {
@@ -59,9 +59,10 @@ export async function setup(ctx: PluginContext): Promise<{ dispose(): void }> {
     useStorage(ctx.storage)
 
     // 会话：扫码登录（QQ / 微信）+ 续期巡检；视图 action 在 settings-view.ts
-    const session = new Session(ctx)
+    const session = new Session(ctx, clearRecommendCache)
     void session.startSession()
     const importer = new PlaylistImporter(ctx)
+    const cancelAutoSync = importer.scheduleAutoSync()
     registerSessionActions(ctx, session)
     registerPlaylistActions(ctx, session, importer)
     registerRecommendCommands(ctx)
@@ -170,7 +171,8 @@ export async function setup(ctx: PluginContext): Promise<{ dispose(): void }> {
 
     return {
         dispose() {
-            // 扫码轮询与续期巡检定时器不能跨插件生命周期存活
+            // 扫码轮询、续期巡检与自动同步定时器不能跨插件生命周期存活
+            cancelAutoSync()
             session.dispose()
         },
     }

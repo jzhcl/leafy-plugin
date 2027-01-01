@@ -8,6 +8,7 @@ export interface QQPlaylist {
     coverUrl: string
     trackCount: number
     liked: boolean
+    opType?: number
 }
 
 export interface PlaylistTrackPage {
